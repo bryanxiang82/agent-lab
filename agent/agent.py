@@ -29,8 +29,9 @@ class Agent:
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         tool_registry: ToolRegistry | None = None,
         max_tool_rounds: int = 10,
+        think: bool = False,
     ):
-        self.client = OllamaClient(model=model, base_url=base_url)
+        self.client = OllamaClient(model=model, base_url=base_url, think=think)
         self.history = ChatHistory()
         self.tools = tool_registry or get_default_registry()
         self.max_tool_rounds = max_tool_rounds
@@ -82,6 +83,53 @@ class Agent:
                 self.history.add_tool_result(result)
 
         return content
+
+    def chat_stream(self, user_input: str):
+        """Process one user turn as a generator of streaming events.
+
+        Yields event dicts:
+          - {"type": "token", "text": <delta>}  streamed answer text
+          - {"type": "tool", "name": ..., "args": ...}  a tool was called
+          - {"type": "done", "reply": <full text>}  final answer complete
+        """
+        import json
+
+        self.history.add_user(user_input)
+        tool_schemas = self.tools.list_schemas() or None
+
+        content = ""
+        for _ in range(self.max_tool_rounds):
+            content = ""
+            tool_calls: list = []
+
+            for chunk in self.client.chat_stream(self.history.to_list(), tool_schemas):
+                message = chunk.get("message", chunk)
+                delta = message.get("content") or ""
+                if delta:
+                    content += delta
+                    yield {"type": "token", "text": delta}
+                if message.get("tool_calls"):
+                    tool_calls.extend(message["tool_calls"])
+
+            self.history.add_assistant(content, tool_calls)
+
+            if not tool_calls:
+                yield {"type": "done", "reply": content}
+                return
+
+            for tc in tool_calls:
+                fn = tc.get("function", {})
+                fn_name = fn.get("name", "")
+                fn_args = fn.get("arguments", {})
+                if isinstance(fn_args, str):
+                    fn_args = json.loads(fn_args)
+
+                yield {"type": "tool", "name": fn_name, "args": fn_args}
+
+                result = self.tools.call(fn_name, fn_args)
+                self.history.add_tool_result(result)
+
+        yield {"type": "done", "reply": content}
 
     def reset(self) -> None:
         """Clear conversation history (keeps system prompt)."""

@@ -5,7 +5,19 @@ from __future__ import annotations
 import datetime
 import math
 
+from .rag import RAGStore
 from .tools import tool
+
+_rag_store: RAGStore | None = None
+
+
+def get_rag_store() -> RAGStore:
+    """Lazy-init singleton so the embedding model is only loaded on first use."""
+    global _rag_store
+    if _rag_store is None:
+        _rag_store = RAGStore()
+        _rag_store.load()
+    return _rag_store
 
 
 @tool(
@@ -55,3 +67,13 @@ def unit_convert(value: float, from_unit: str, to_unit: str) -> str:
         return f"Unsupported conversion: {from_unit} -> {to_unit}"
     result = fn(float(value))
     return f"{value} {from_unit} = {result:.4f} {to_unit}"
+
+
+@tool(
+    "Search the knowledge base for information relevant to a query. "
+    "Use this tool when the user asks about documents, files, or topics that may be in the knowledge base.",
+    param_descriptions={"query": "The search query describing what information you need"},
+)
+def search_knowledge_base(query: str) -> str:
+    store = get_rag_store()
+    return store.search(query)

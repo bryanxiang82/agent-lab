@@ -1,0 +1,20 @@
+Agent Lab Project Overview
+
+Agent Lab is an experimental project for building LLM-powered agents.
+It uses Ollama as the local inference backend and supports the Qwen model family.
+
+Key Features:
+- Tool calling: The agent can invoke registered Python functions as tools.
+- Chat history: Full conversation history is maintained, including tool calls and results.
+- RAG (Retrieval-Augmented Generation): Documents can be ingested into a vector store
+  and retrieved at query time to provide the LLM with relevant context.
+
+Architecture:
+- Model layer: Ollama running locally, serving quantized Qwen models.
+- Tool layer: Python functions registered via the @tool decorator.
+- Knowledge layer: FAISS vector store with Ollama embeddings (nomic-embed-text).
+- Agent loop: Reason -> Act (tool call) -> Observe (tool result) -> Repeat.
+
+Supported document formats for RAG: PDF, TXT, Markdown.
+Documents are split into chunks, embedded, and stored in a local FAISS index.
+The agent can search the knowledge base using the search_knowledge_base tool.

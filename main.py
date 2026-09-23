@@ -2,15 +2,31 @@
 
 from __future__ import annotations
 
+import io
+import sys
+
 import agent.builtin_tools  # noqa: F401  — registers tools on import
 from agent import Agent
+from agent.builtin_tools import get_rag_store
+
+
+def _ensure_utf8_stdout() -> None:
+    """Force UTF-8 output on Windows to avoid GBK encoding errors with emoji."""
+    if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+        sys.stdout = io.TextIOWrapper(
+            sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True,
+        )
+        sys.stderr = io.TextIOWrapper(
+            sys.stderr.buffer, encoding="utf-8", errors="replace", line_buffering=True,
+        )
 
 
 def main() -> None:
+    _ensure_utf8_stdout()
     print("=" * 60)
     print("  Agent Lab  —  LLM Agent with Tool Calling")
     print("  Model: qwen3:8b via Ollama")
-    print("  Commands:  /reset  /history  /tools  /quit")
+    print("  Commands:  /reset  /history  /tools  /ingest  /rag_status  /quit")
     print("=" * 60)
 
     bot = Agent(model="qwen3:8b")
@@ -50,6 +66,19 @@ def main() -> None:
                     fn = schema["function"]
                     params = ", ".join(fn["parameters"].get("required", []))
                     print(f"  {fn['name']}({params}) — {fn['description']}")
+                continue
+            elif cmd == "/ingest":
+                store = get_rag_store()
+                print("  Ingesting documents from docs/ ...")
+                try:
+                    doc_count, chunk_count = store.ingest(verbose=True)
+                    print(f"  Done: {doc_count} document(s), {chunk_count} chunk(s) indexed.")
+                except (FileNotFoundError, ValueError) as exc:
+                    print(f"  Error: {exc}")
+                continue
+            elif cmd == "/rag_status":
+                store = get_rag_store()
+                print(store.status())
                 continue
             else:
                 print(f"Unknown command: {user_input}")

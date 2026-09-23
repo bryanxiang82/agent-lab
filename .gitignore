@@ -24,5 +24,11 @@ ENV/
 .DS_Store
 Thumbs.db
 
+# RAG index data
+data/
+
+# Scratch output unrelated to the agent
+_template_extract/
+
 # Environment
 .env
