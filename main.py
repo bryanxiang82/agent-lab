@@ -9,6 +9,7 @@ import sys
 import agent.builtin_tools  # noqa: F401  — registers tools on import
 from agent import Agent
 from agent.builtin_tools import get_rag_store
+from agent.memory import MemoryStore
 from agent.tracing import Tracer
 
 
@@ -30,10 +31,10 @@ def main() -> None:
     print("=" * 60)
     print("  Agent Lab  —  LLM Agent with Tool Calling")
     print("  Model: qwen3:8b via Ollama")
-    print("  Commands:  /reset  /history  /tools  /ingest  /rag_status  /quit")
+    print("  Commands:  /reset  /history  /facts  /tools  /ingest  /rag_status  /quit")
     print("=" * 60)
 
-    bot = Agent(model="qwen3:8b", tracer=Tracer(), session_id="cli")
+    bot = Agent(model="qwen3:8b", memory=MemoryStore(), tracer=Tracer(), session_id="cli")
 
     while True:
         try:
@@ -64,6 +65,13 @@ def main() -> None:
                         for tc in tcs:
                             fn = tc.get("function", {})
                             print(f"       -> tool_call: {fn.get('name')}({fn.get('arguments')})")
+                continue
+            elif cmd == "/facts":
+                facts = bot.facts()
+                for fact in facts:
+                    print(f"  - {fact}")
+                if not facts:
+                    print("  (no facts saved yet)")
                 continue
             elif cmd == "/tools":
                 for schema in bot.tools.list_schemas():

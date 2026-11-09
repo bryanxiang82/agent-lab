@@ -98,6 +98,19 @@ def get_history(session_id: str):
     return {"session_id": session_id, "messages": history}
 
 
+@app.get("/sessions/{session_id}/facts")
+def get_facts(session_id: str):
+    """Get the long-term facts the agent has saved for a session."""
+    return {"session_id": session_id, "facts": session_mgr.get_facts(session_id)}
+
+
+@app.delete("/sessions/{session_id}/messages")
+def clear_history(session_id: str):
+    """Clear a session's conversation but keep its saved facts."""
+    deleted = session_mgr.clear_history(session_id)
+    return {"session_id": session_id, "deleted_messages": deleted}
+
+
 @app.delete("/sessions/{session_id}")
 def delete_session(session_id: str):
     """Delete a session and its history."""

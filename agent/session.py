@@ -50,7 +50,12 @@ class SessionManager:
         if session_id in self._agents:
             return self._agents[session_id]
 
-        bot = Agent(model=self.model, tracer=self.tracer, session_id=session_id)
+        bot = Agent(
+            model=self.model,
+            memory=self.memory,
+            tracer=self.tracer,
+            session_id=session_id,
+        )
 
         saved_history = self.memory.load_history(session_id)
         if saved_history:
@@ -120,8 +125,17 @@ class SessionManager:
     def get_history(self, session_id: str) -> list[dict[str, Any]]:
         return self.memory.load_history(session_id)
 
+    def get_facts(self, session_id: str) -> list[str]:
+        return self.memory.list_facts(session_id)
+
     def list_sessions(self) -> list[dict[str, Any]]:
         return self.memory.list_sessions()
+
+    def clear_history(self, session_id: str) -> int:
+        """Forget the conversation but keep the session's saved facts."""
+        if session_id in self._agents:
+            self._agents[session_id].reset()
+        return self.memory.delete_messages(session_id)
 
     def delete_session(self, session_id: str) -> bool:
         self._agents.pop(session_id, None)

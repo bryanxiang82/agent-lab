@@ -51,6 +51,16 @@ def api_delete_session(session_id: str) -> None:
     requests.delete(f"{API_BASE}/sessions/{session_id}", timeout=REQUEST_TIMEOUT)
 
 
+def api_clear_history(session_id: str) -> None:
+    requests.delete(f"{API_BASE}/sessions/{session_id}/messages", timeout=REQUEST_TIMEOUT)
+
+
+def api_get_facts(session_id: str) -> list[str]:
+    resp = requests.get(f"{API_BASE}/sessions/{session_id}/facts", timeout=REQUEST_TIMEOUT)
+    resp.raise_for_status()
+    return resp.json().get("facts", [])
+
+
 def api_chat_stream(session_id: str, message: str, tool_sink: list[dict]):
     """Generator yielding answer text deltas from the SSE endpoint.
 
@@ -120,13 +130,21 @@ with st.sidebar:
             except requests.RequestException as exc:
                 st.error(f"Failed: {exc}")
     with col2:
-        if st.button("Clear session", use_container_width=True):
+        if st.button("Clear chat", use_container_width=True, help="Keeps remembered facts"):
             try:
-                api_delete_session(st.session_state.session_id)
+                api_clear_history(st.session_state.session_id)
                 st.session_state.messages = []
-                st.success("Session cleared")
+                st.success("Chat cleared")
             except requests.RequestException as exc:
                 st.error(f"Failed: {exc}")
+
+    if st.button("Forget everything", use_container_width=True, help="Deletes chat and facts"):
+        try:
+            api_delete_session(st.session_state.session_id)
+            st.session_state.messages = []
+            st.success("Session deleted")
+        except requests.RequestException as exc:
+            st.error(f"Failed: {exc}")
 
     if st.button("Ingest docs", use_container_width=True):
         try:
@@ -137,6 +155,17 @@ with st.sidebar:
 
     st.divider()
     stream_mode = st.toggle("Stream responses", value=True)
+
+    st.divider()
+    st.subheader("Remembered facts")
+    try:
+        facts = api_get_facts(st.session_state.session_id)
+        for fact in facts:
+            st.caption(f"- {fact}")
+        if not facts:
+            st.caption("Nothing remembered yet.")
+    except requests.RequestException:
+        st.caption("Backend not reachable.")
 
     st.divider()
     st.subheader("All sessions")
@@ -203,3 +232,5 @@ if prompt:
             )
         except requests.RequestException as exc:
             st.error(f"Request failed: {exc}")
+        else:
+            st.rerun()  # redraw the sidebar so newly remembered facts show up

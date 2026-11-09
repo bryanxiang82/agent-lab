@@ -20,6 +20,14 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_session ON messages(session_id);
+
+CREATE TABLE IF NOT EXISTS facts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT    NOT NULL,
+    fact       TEXT    NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_facts_session ON facts(session_id);
 """
 
 
@@ -49,7 +57,26 @@ class MemoryStore:
         )
         self._conn.commit()
 
+    def add_fact(self, session_id: str, fact: str) -> bool:
+        """Save a long-term fact. Returns False if it was already saved."""
+        fact = fact.strip()
+        if not fact or fact.lower() in (f.lower() for f in self.list_facts(session_id)):
+            return False
+        self._conn.execute(
+            "INSERT INTO facts (session_id, fact) VALUES (?, ?)",
+            (session_id, fact),
+        )
+        self._conn.commit()
+        return True
+
     # ---- read --------------------------------------------------------------
+
+    def list_facts(self, session_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT fact FROM facts WHERE session_id = ? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+        return [row["fact"] for row in rows]
 
     def load_history(self, session_id: str) -> list[dict[str, Any]]:
         """Load all messages for a session, ordered chronologically."""
@@ -83,14 +110,23 @@ class MemoryStore:
 
     # ---- delete ------------------------------------------------------------
 
-    def delete_session(self, session_id: str) -> int:
-        """Delete all messages for a session. Returns number of rows deleted."""
-        cursor = self._conn.execute(
-            "DELETE FROM messages WHERE session_id = ?",
-            (session_id,),
-        )
+    def delete_messages(self, session_id: str) -> int:
+        """Delete a session's messages but keep its long-term facts."""
+        cursor = self._conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
         self._conn.commit()
         return cursor.rowcount
+
+    def delete_session(self, session_id: str) -> int:
+        """Delete a session's messages and facts. Returns number of rows deleted."""
+        deleted = 0
+        for table in ("messages", "facts"):
+            cursor = self._conn.execute(
+                f"DELETE FROM {table} WHERE session_id = ?",
+                (session_id,),
+            )
+            deleted += cursor.rowcount
+        self._conn.commit()
+        return deleted
 
     # ---- lifecycle ---------------------------------------------------------
 

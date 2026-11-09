@@ -36,6 +36,9 @@ class TurnTrace:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     reply: str = ""
     total_seconds: float = 0.0
+    context_budget: int | None = None
+    summarized: bool = False
+    dropped_turns: int = 0
     _start: float = field(default_factory=time.perf_counter, repr=False)
 
     def record_llm(
@@ -43,12 +46,23 @@ class TurnTrace:
         duration: float,
         prompt_tokens: int | None = None,
         completion_tokens: int | None = None,
+        estimated_tokens: int | None = None,
+        messages_sent: int | None = None,
+        kind: str = "chat",
     ) -> None:
         self.llm_calls.append({
+            "kind": kind,
             "duration": round(duration, 3),
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
+            "estimated_tokens": estimated_tokens,
+            "messages_sent": messages_sent,
         })
+
+    def record_context(self, stats: dict[str, Any]) -> None:
+        self.context_budget = stats.get("budget")
+        self.summarized = self.summarized or bool(stats.get("summarized"))
+        self.dropped_turns += stats.get("dropped_turns", 0)
 
     def record_tool(self, name: str, args: dict, result: str, duration: float) -> None:
         self.tool_calls.append({
@@ -94,13 +108,21 @@ class Tracer:
 
         prompt_tokens = sum(c["prompt_tokens"] or 0 for c in trace.llm_calls)
         completion_tokens = sum(c["completion_tokens"] or 0 for c in trace.llm_calls)
+        chat_calls = [c for c in trace.llm_calls if c["kind"] == "chat"]
+        last_estimate = chat_calls[-1]["estimated_tokens"] if chat_calls else None
+        ctx = f" ctx={last_estimate}/{trace.context_budget}" if last_estimate else ""
+        if trace.summarized:
+            ctx += " summarized"
+        if trace.dropped_turns:
+            ctx += f" dropped={trace.dropped_turns}"
         logger.info(
-            "session=%s llm_calls=%d tools=%s tokens=%d/%d latency=%.1fs",
+            "session=%s llm_calls=%d tools=%s tokens=%d/%d%s latency=%.1fs",
             trace.session_id,
             len(trace.llm_calls),
             trace.tool_names,
             prompt_tokens,
             completion_tokens,
+            ctx,
             trace.total_seconds,
         )
         return trace

@@ -49,6 +49,33 @@ def test_delete_session(store):
     assert store.delete_session("missing") == 0
 
 
+def test_facts_are_saved_listed_and_deduplicated(store):
+    assert store.add_fact("s1", "User's name is Bryan") is True
+    assert store.add_fact("s1", "user's name is bryan") is False
+    assert store.add_fact("s1", "  ") is False
+    store.add_fact("s1", "Prefers Go")
+    store.add_fact("s2", "Other user")
+
+    assert store.list_facts("s1") == ["User's name is Bryan", "Prefers Go"]
+
+
+def test_delete_messages_keeps_facts(store):
+    store.save_message("s1", "user", "hi")
+    store.add_fact("s1", "Prefers Go")
+
+    assert store.delete_messages("s1") == 1
+    assert store.load_history("s1") == []
+    assert store.list_facts("s1") == ["Prefers Go"]
+
+
+def test_delete_session_also_deletes_facts(store):
+    store.save_message("s1", "user", "hi")
+    store.add_fact("s1", "Prefers Go")
+
+    assert store.delete_session("s1") == 2
+    assert store.list_facts("s1") == []
+
+
 def test_history_survives_reopen(tmp_db):
     first = MemoryStore(tmp_db)
     first.save_message("s1", "user", "persist me")

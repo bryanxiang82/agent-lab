@@ -76,6 +76,12 @@ class ToolRegistry:
     def get(self, name: str) -> ToolDef | None:
         return self._tools.get(name)
 
+    def copy(self) -> ToolRegistry:
+        """A new registry with the same tools, safe to extend per agent."""
+        new = ToolRegistry()
+        new._tools = dict(self._tools)
+        return new
+
     def list_schemas(self) -> list[dict]:
         return [t.to_ollama_schema() for t in self._tools.values()]
 

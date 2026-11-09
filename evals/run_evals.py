@@ -7,6 +7,12 @@ Usage:
 Checks are rule-based: which tools were (or were not) called, and which
 substrings appear in the reply. Reply matching ignores case and thousands
 separators, so "56,088" matches "56088".
+
+A case is either a single "question" or a list of "turns". For multi-turn
+cases, tools are collected across all turns and the reply checks apply to the
+last reply. A turn of "/reset" clears the chat history (saved facts stay).
+Optional per-case settings: "context_budget", "memory" (a temporary fact
+store) and "expect_summarized".
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,6 +33,7 @@ import ollama  # noqa: E402
 import agent.builtin_tools  # noqa: E402,F401 — registers tools
 from agent.agent import Agent  # noqa: E402
 from agent.builtin_tools import get_rag_store  # noqa: E402
+from agent.memory import MemoryStore  # noqa: E402
 from agent.tracing import Tracer  # noqa: E402
 
 CASES_PATH = ROOT / "evals" / "cases.json"
@@ -36,9 +44,17 @@ def _normalize(text: str) -> str:
     return text.lower().replace(",", "")
 
 
-def check_case(case: dict, tools_called: list[str], reply: str) -> list[str]:
+def check_case(
+    case: dict,
+    tools_called: list[str],
+    reply: str,
+    summarized: bool = False,
+) -> list[str]:
     """Return a list of failure reasons (empty means pass)."""
     failures: list[str] = []
+
+    if case.get("expect_summarized") and not summarized:
+        failures.append("expected the history to be summarized")
 
     for name in case.get("expect_tools", []):
         if name not in tools_called:
@@ -62,25 +78,44 @@ def check_case(case: dict, tools_called: list[str], reply: str) -> list[str]:
 
 
 def run_case(case: dict) -> dict:
-    bot = Agent(tracer=Tracer(path=None), session_id=f"eval-{case['id']}")
+    turns = case.get("turns") or [case["question"]]
+    tmp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    memory = MemoryStore(os.path.join(tmp_dir.name, "memory.db")) if case.get("memory") else None
+    bot = Agent(
+        tracer=Tracer(path=None),
+        session_id=f"eval-{case['id']}",
+        memory=memory,
+        context_budget=case.get("context_budget"),
+    )
+
+    reply, tools_called, traces = "", [], []
     try:
-        reply = bot.chat(case["question"])
-        trace = bot.last_trace
-        tools_called = trace.tool_names
-        failures = check_case(case, tools_called, reply)
+        for user_input in turns:
+            if user_input == "/reset":
+                bot.reset()
+                continue
+            reply = bot.chat(user_input)
+            traces.append(bot.last_trace)
+            tools_called.extend(bot.last_trace.tool_names)
+        summarized = any(t.summarized for t in traces)
+        failures = check_case(case, tools_called, reply, summarized)
     except Exception as exc:  # noqa: BLE001 — report any failure as a failed case
-        reply, tools_called, trace = "", [], bot.last_trace
         failures = [f"error: {exc}"]
+    finally:
+        if memory:
+            memory.close()
+        tmp_dir.cleanup()
 
     return {
         "id": case["id"],
-        "question": case["question"],
+        "question": turns[-1],
+        "turns": len([t for t in turns if t != "/reset"]),
         "passed": not failures,
         "failures": failures,
         "tools_called": tools_called,
         "reply": reply,
-        "latency": trace.total_seconds if trace else None,
-        "trace": trace.to_dict() if trace else None,
+        "latency": round(sum(t.total_seconds for t in traces), 3) if traces else None,
+        "traces": [t.to_dict() for t in traces],
     }
 
 
@@ -102,7 +137,9 @@ def print_report(results: list[dict]) -> None:
     for r in results:
         status = "PASS" if r["passed"] else "FAIL"
         latency = f"{r['latency']:.1f}s" if r["latency"] is not None else "-"
-        tools = ",".join(r["tools_called"]) or "(none)"
+        tools = ",".join(dict.fromkeys(r["tools_called"])) or "(none)"
+        if len(tools) > 40:
+            tools = tools[:37] + "..."
         reason = "; ".join(r["failures"])
         print(f"{r['id']:<20} {status:<7} {latency:>8}  {tools:<40} {reason}")
 

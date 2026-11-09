@@ -5,6 +5,7 @@ import json
 from fakes import FakeClient, stream_text, stream_tool, text_response, tool_response
 
 from agent.agent import Agent
+from agent.memory import MemoryStore
 from agent.tracing import Tracer
 
 
@@ -108,6 +109,58 @@ def test_tracer_records_stream_tokens_and_tool_errors(registry, tmp_path):
     assert trace["tool_calls"][0]["error"] == "unknown tool: missing_tool"
     assert trace["llm_calls"][1]["completion_tokens"] == 1
     assert trace["reply"] == "sorry"
+
+
+def test_remember_fact_reaches_next_system_message(registry, tmp_db):
+    memory = MemoryStore(tmp_db)
+    agent, fake = make_agent(
+        registry,
+        [
+            tool_response("remember_fact", {"fact": "User's name is Bryan"}),
+            text_response("Nice to meet you, Bryan."),
+        ],
+        memory=memory,
+        session_id="s1",
+    )
+
+    agent.chat("Hi, I'm Bryan")
+
+    assert memory.list_facts("s1") == ["User's name is Bryan"]
+    assert "remember_fact" in [s["function"]["name"] for s in agent.tools.list_schemas()]
+    assert "remember_fact" not in [s["function"]["name"] for s in registry.list_schemas()]
+    second_system = fake.requests[1][0]["content"]
+    assert "Known facts about the user:\n- User's name is Bryan" in second_system
+    memory.close()
+
+
+def test_facts_survive_reset(registry, tmp_db):
+    memory = MemoryStore(tmp_db)
+    memory.add_fact("s1", "Prefers Go")
+    agent, fake = make_agent(registry, [text_response("Go")], memory=memory, session_id="s1")
+
+    agent.reset()
+    agent.chat("favorite language?")
+
+    assert "- Prefers Go" in fake.requests[0][0]["content"]
+    memory.close()
+
+
+def test_long_history_triggers_summary_call(registry):
+    agent, fake = make_agent(
+        registry,
+        [text_response("SUMMARY: user asked about x"), text_response("final")],
+        context_budget=150,
+    )
+    for i in range(5):
+        agent.history.add_user(f"question {i} " + "x" * 200)
+        agent.history.add_assistant(f"answer {i}")
+
+    assert agent.chat("last question") == "final"
+
+    summary_request, chat_request = fake.requests
+    assert "running summary" in summary_request[0]["content"]
+    assert "Summary of earlier conversation:\nSUMMARY: user asked about x" in chat_request[0]["content"]
+    assert len(chat_request) < len(agent.history.messages)
 
 
 def test_no_tracer_means_no_trace(registry):

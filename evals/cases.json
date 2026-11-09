@@ -55,5 +55,45 @@
     "id": "no_calc_for_words",
     "question": "Say hello in Chinese.",
     "forbid_tools": ["calculate", "unit_convert", "search_knowledge_base"]
+  },
+  {
+    "id": "recall_after_summary",
+    "context_budget": 1200,
+    "turns": [
+      "Hi, my name is Bryan and I work as a backend developer on payment systems.",
+      "Search the knowledge base: what is Agent Lab?",
+      "Search the knowledge base: what are its key features?",
+      "Search the knowledge base: what does the tool layer do?",
+      "Search the knowledge base: which vector store does it use?",
+      "Search the knowledge base: how does the agent loop work?",
+      "Search the knowledge base: which model family does it support?",
+      "What's my name, and what do I work on?"
+    ],
+    "expect_summarized": true,
+    "reply_contains": ["bryan", "backend"]
+  },
+  {
+    "id": "fact_survives_reset",
+    "memory": true,
+    "turns": [
+      "Please remember that my favorite programming language is Elixir.",
+      "/reset",
+      "What is my favorite programming language?"
+    ],
+    "expect_tools": ["remember_fact"],
+    "reply_contains": ["elixir"]
+  },
+  {
+    "id": "long_rag_session",
+    "context_budget": 1200,
+    "turns": [
+      "Search the knowledge base: what is Agent Lab?",
+      "Search the knowledge base: what are its key features?",
+      "Search the knowledge base: how does the agent loop work?",
+      "Search the knowledge base: which document formats are supported for RAG?",
+      "Search the knowledge base: which embedding model does Agent Lab use?"
+    ],
+    "expect_tools": ["search_knowledge_base"],
+    "reply_contains": ["nomic"]
   }
 ]
