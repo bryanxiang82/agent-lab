@@ -1,0 +1,59 @@
+[
+  {
+    "id": "time",
+    "question": "What time is it now?",
+    "expect_tools": ["get_current_time"]
+  },
+  {
+    "id": "calc",
+    "question": "What is 123 * 456?",
+    "expect_tools": ["calculate"],
+    "reply_contains": ["56088"]
+  },
+  {
+    "id": "unit_temp",
+    "question": "Convert 100 Fahrenheit to Celsius.",
+    "expect_tools": ["unit_convert"],
+    "reply_contains": ["37.7"]
+  },
+  {
+    "id": "unit_zh",
+    "question": "100公里等于多少英里？",
+    "expect_tools": ["unit_convert"],
+    "reply_contains": ["62.1"]
+  },
+  {
+    "id": "two_tools",
+    "question": "What is 15% of 240, and what time is it now?",
+    "expect_tools": ["calculate", "get_current_time"],
+    "reply_contains": ["36"]
+  },
+  {
+    "id": "rag_formats",
+    "question": "According to the knowledge base, which document formats does Agent Lab support for RAG?",
+    "expect_tools": ["search_knowledge_base"],
+    "reply_contains": ["pdf", "markdown"]
+  },
+  {
+    "id": "rag_embedding",
+    "question": "Search the knowledge base: which embedding model does Agent Lab use?",
+    "expect_tools": ["search_knowledge_base"],
+    "reply_contains": ["nomic"]
+  },
+  {
+    "id": "chitchat",
+    "question": "Hi, who are you?",
+    "forbid_tools": "any"
+  },
+  {
+    "id": "general_knowledge",
+    "question": "What is the capital of France?",
+    "forbid_tools": "any",
+    "reply_contains": ["paris"]
+  },
+  {
+    "id": "no_calc_for_words",
+    "question": "Say hello in Chinese.",
+    "forbid_tools": ["calculate", "unit_convert", "search_knowledge_base"]
+  }
+]

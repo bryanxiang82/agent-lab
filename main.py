@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import io
+import logging
 import sys
 
 import agent.builtin_tools  # noqa: F401  — registers tools on import
 from agent import Agent
 from agent.builtin_tools import get_rag_store
+from agent.tracing import Tracer
 
 
 def _ensure_utf8_stdout() -> None:
@@ -23,13 +25,15 @@ def _ensure_utf8_stdout() -> None:
 
 def main() -> None:
     _ensure_utf8_stdout()
+    logging.basicConfig(level=logging.INFO, format="  [trace] %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     print("=" * 60)
     print("  Agent Lab  —  LLM Agent with Tool Calling")
     print("  Model: qwen3:8b via Ollama")
     print("  Commands:  /reset  /history  /tools  /ingest  /rag_status  /quit")
     print("=" * 60)
 
-    bot = Agent(model="qwen3:8b")
+    bot = Agent(model="qwen3:8b", tracer=Tracer(), session_id="cli")
 
     while True:
         try:

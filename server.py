@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +13,9 @@ from pydantic import BaseModel, Field
 from agent.builtin_tools import get_rag_store
 from agent.session import SessionManager
 from agent.tools import get_default_registry
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:     [trace] %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title="Agent Lab API", version="0.1.0")
 

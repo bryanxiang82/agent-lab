@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, get_type_hints
 
 # ---- type mapping for JSON Schema ----------------------------------------
 
@@ -111,7 +111,9 @@ def tool(description: str, param_descriptions: dict[str, str] | None = None):
 
     def decorator(func: Callable) -> Callable:
         sig = inspect.signature(func)
-        hints = func.__annotations__
+        # get_type_hints resolves string annotations produced by
+        # `from __future__ import annotations`; __annotations__ would not.
+        hints = get_type_hints(func)
         params: list[ToolParam] = []
         for pname, p in sig.parameters.items():
             params.append(

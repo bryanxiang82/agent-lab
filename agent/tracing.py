@@ -1,0 +1,106 @@
+"""Per-turn tracing — records LLM calls, tool calls, tokens and latency."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+_DEFAULT_TRACE_PATH = os.path.join("data", "traces.jsonl")
+_RESULT_PREVIEW_CHARS = 200
+
+logger = logging.getLogger("agent.trace")
+
+
+def _tool_error(result: str) -> str | None:
+    """ToolRegistry.call reports failures as a JSON {"error": ...} string."""
+    try:
+        parsed = json.loads(result)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(parsed, dict) and "error" in parsed:
+        return str(parsed["error"])
+    return None
+
+
+@dataclass
+class TurnTrace:
+    session_id: str
+    user_input: str
+    started_at: str
+    llm_calls: list[dict[str, Any]] = field(default_factory=list)
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    reply: str = ""
+    total_seconds: float = 0.0
+    _start: float = field(default_factory=time.perf_counter, repr=False)
+
+    def record_llm(
+        self,
+        duration: float,
+        prompt_tokens: int | None = None,
+        completion_tokens: int | None = None,
+    ) -> None:
+        self.llm_calls.append({
+            "duration": round(duration, 3),
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+        })
+
+    def record_tool(self, name: str, args: dict, result: str, duration: float) -> None:
+        self.tool_calls.append({
+            "name": name,
+            "args": args,
+            "result": result[:_RESULT_PREVIEW_CHARS],
+            "duration": round(duration, 3),
+            "error": _tool_error(result),
+        })
+
+    @property
+    def tool_names(self) -> list[str]:
+        return [t["name"] for t in self.tool_calls]
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data.pop("_start")
+        return data
+
+
+class Tracer:
+    """Collects TurnTraces and appends each finished one to a JSON Lines file."""
+
+    def __init__(self, path: str | None = _DEFAULT_TRACE_PATH):
+        self.path = path
+        if path:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+
+    def start_turn(self, session_id: str, user_input: str) -> TurnTrace:
+        return TurnTrace(
+            session_id=session_id,
+            user_input=user_input,
+            started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        )
+
+    def finish(self, trace: TurnTrace, reply: str) -> TurnTrace:
+        trace.reply = reply
+        trace.total_seconds = round(time.perf_counter() - trace._start, 3)
+
+        if self.path:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(trace.to_dict(), ensure_ascii=False) + "\n")
+
+        prompt_tokens = sum(c["prompt_tokens"] or 0 for c in trace.llm_calls)
+        completion_tokens = sum(c["completion_tokens"] or 0 for c in trace.llm_calls)
+        logger.info(
+            "session=%s llm_calls=%d tools=%s tokens=%d/%d latency=%.1fs",
+            trace.session_id,
+            len(trace.llm_calls),
+            trace.tool_names,
+            prompt_tokens,
+            completion_tokens,
+            trace.total_seconds,
+        )
+        return trace

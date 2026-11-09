@@ -25,3 +25,6 @@ uvicorn>=0.34.0
 # Web UI
 streamlit>=1.40.0
 requests>=2.32.0
+
+# Testing
+pytest>=8.0.0

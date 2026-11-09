@@ -9,6 +9,7 @@ import agent.builtin_tools  # noqa: F401 — registers tools on import
 
 from .agent import Agent
 from .memory import MemoryStore
+from .tracing import Tracer
 
 
 def _normalize_tool_calls(tcs: list | None) -> list[dict] | None:
@@ -38,16 +39,18 @@ class SessionManager:
         self,
         model: str = "qwen3:8b",
         db_path: str | None = None,
+        tracer: Tracer | None = None,
     ):
         self.model = model
         self.memory = MemoryStore(db_path) if db_path else MemoryStore()
+        self.tracer = tracer or Tracer()
         self._agents: dict[str, Agent] = {}
 
     def _get_or_create_agent(self, session_id: str) -> Agent:
         if session_id in self._agents:
             return self._agents[session_id]
 
-        bot = Agent(model=self.model)
+        bot = Agent(model=self.model, tracer=self.tracer, session_id=session_id)
 
         saved_history = self.memory.load_history(session_id)
         if saved_history:
