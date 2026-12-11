@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,13 +12,23 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from agent.builtin_tools import get_rag_store
+from agent.mcp_client import MCPBridge
 from agent.session import SessionManager
 from agent.tools import get_default_registry
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     [trace] %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-app = FastAPI(title="Agent Lab API", version="0.1.0")
+mcp_bridge = MCPBridge().start()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    mcp_bridge.close()
+
+
+app = FastAPI(title="Agent Lab API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,7 +37,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-session_mgr = SessionManager()
+session_mgr = SessionManager(extra_tools=mcp_bridge.tools)
 
 # ---------------------------------------------------------------------------
 # Request / Response models
@@ -133,10 +144,11 @@ def ingest_documents():
 
 @app.get("/tools")
 def list_tools():
-    """List all registered tools."""
-    registry = get_default_registry()
+    """List all tools: built-in ones plus those loaded from MCP servers."""
+    schemas = get_default_registry().list_schemas()
+    schemas += [t.to_ollama_schema() for t in mcp_bridge.tools]
     tools = []
-    for schema in registry.list_schemas():
+    for schema in schemas:
         fn = schema["function"]
         tools.append({
             "name": fn["name"],

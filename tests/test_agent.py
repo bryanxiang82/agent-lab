@@ -6,6 +6,7 @@ from fakes import FakeClient, stream_text, stream_tool, text_response, tool_resp
 
 from agent.agent import Agent
 from agent.memory import MemoryStore
+from agent.tools import ToolDef
 from agent.tracing import Tracer
 
 
@@ -161,6 +162,27 @@ def test_long_history_triggers_summary_call(registry):
     assert "running summary" in summary_request[0]["content"]
     assert "Summary of earlier conversation:\nSUMMARY: user asked about x" in chat_request[0]["content"]
     assert len(chat_request) < len(agent.history.messages)
+
+
+def test_extra_tools_with_raw_schema_are_callable(registry):
+    calls = []
+    remote = ToolDef(
+        name="fs_list_directory",
+        description="List a directory",
+        schema={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+        func=lambda **kwargs: calls.append(kwargs) or "[FILE] sample.txt",
+    )
+    agent, fake = make_agent(
+        registry,
+        [tool_response("fs_list_directory", {"path": "docs"}), text_response("sample.txt")],
+        extra_tools=[remote],
+    )
+
+    agent.chat("what's in docs?")
+
+    assert calls == [{"path": "docs"}]
+    assert agent.history.messages[3]["content"] == "[FILE] sample.txt"
+    assert "fs_list_directory" not in [s["function"]["name"] for s in registry.list_schemas()]
 
 
 def test_no_tracer_means_no_trace(registry):

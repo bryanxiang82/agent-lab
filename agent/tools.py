@@ -39,9 +39,21 @@ class ToolDef:
     description: str
     params: list[ToolParam] = field(default_factory=list)
     func: Callable[..., Any] | None = None
+    # A ready-made JSON Schema for the parameters (e.g. from an MCP server);
+    # when set, it is used instead of building one from `params`.
+    schema: dict | None = None
 
     def to_ollama_schema(self) -> dict:
         """Convert to the Ollama / OpenAI function-calling tool schema."""
+        if self.schema is not None:
+            return {
+                "type": "function",
+                "function": {
+                    "name": self.name,
+                    "description": self.description,
+                    "parameters": self.schema,
+                },
+            }
         properties: dict[str, dict] = {}
         required: list[str] = []
         for p in self.params:

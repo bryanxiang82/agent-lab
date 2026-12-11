@@ -95,5 +95,19 @@
     ],
     "expect_tools": ["search_knowledge_base"],
     "reply_contains": ["nomic"]
+  },
+  {
+    "id": "mcp_list_docs",
+    "needs_mcp": true,
+    "question": "List the files in this project's docs folder.",
+    "expect_tools": ["filesystem_list_directory"],
+    "reply_contains": ["sample.txt"]
+  },
+  {
+    "id": "mcp_read_file",
+    "needs_mcp": true,
+    "question": "Open the file docs/sample.txt and tell me its title line.",
+    "expect_tools": ["filesystem_read_text_file"],
+    "reply_contains": ["agent lab project overview"]
   }
 ]

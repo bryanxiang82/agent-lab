@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any
+from typing import Any, Iterable
 
 from .chat_history import ChatHistory
 from .client import DEFAULT_NUM_CTX, OllamaClient
@@ -59,6 +59,7 @@ class Agent:
         num_ctx: int = DEFAULT_NUM_CTX,
         context_budget: int | None = None,
         memory: MemoryStore | None = None,
+        extra_tools: Iterable[ToolDef] = (),
         tracer: Tracer | None = None,
         session_id: str = "default",
     ):
@@ -72,9 +73,13 @@ class Agent:
         self._trace: TurnTrace | None = None
 
         self.tools = tool_registry or get_default_registry()
+        extra_tools = list(extra_tools)
         if memory is not None:
+            extra_tools.append(self._remember_fact_tool())
+        if extra_tools:
             self.tools = self.tools.copy()
-            self.tools.register(self._remember_fact_tool())
+            for tool_def in extra_tools:
+                self.tools.register(tool_def)
 
         self.system_prompt = system_prompt
         if memory is not None and system_prompt:

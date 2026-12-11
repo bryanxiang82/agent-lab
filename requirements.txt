@@ -26,5 +26,8 @@ uvicorn>=0.34.0
 streamlit>=1.40.0
 requests>=2.32.0
 
+# MCP (Model Context Protocol) server and client
+mcp>=2.3,<3
+
 # Testing
 pytest>=8.0.0

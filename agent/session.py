@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Iterable
 
 import agent.builtin_tools  # noqa: F401 — registers tools on import
 
 from .agent import Agent
 from .memory import MemoryStore
+from .tools import ToolDef
 from .tracing import Tracer
 
 
@@ -40,10 +41,12 @@ class SessionManager:
         model: str = "qwen3:8b",
         db_path: str | None = None,
         tracer: Tracer | None = None,
+        extra_tools: Iterable[ToolDef] = (),
     ):
         self.model = model
         self.memory = MemoryStore(db_path) if db_path else MemoryStore()
         self.tracer = tracer or Tracer()
+        self.extra_tools = list(extra_tools)
         self._agents: dict[str, Agent] = {}
 
     def _get_or_create_agent(self, session_id: str) -> Agent:
@@ -53,6 +56,7 @@ class SessionManager:
         bot = Agent(
             model=self.model,
             memory=self.memory,
+            extra_tools=self.extra_tools,
             tracer=self.tracer,
             session_id=session_id,
         )

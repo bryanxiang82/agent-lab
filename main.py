@@ -9,6 +9,7 @@ import sys
 import agent.builtin_tools  # noqa: F401  — registers tools on import
 from agent import Agent
 from agent.builtin_tools import get_rag_store
+from agent.mcp_client import MCPBridge
 from agent.memory import MemoryStore
 from agent.tracing import Tracer
 
@@ -34,8 +35,18 @@ def main() -> None:
     print("  Commands:  /reset  /history  /facts  /tools  /ingest  /rag_status  /quit")
     print("=" * 60)
 
-    bot = Agent(model="qwen3:8b", memory=MemoryStore(), tracer=Tracer(), session_id="cli")
+    with MCPBridge() as mcp_bridge:
+        bot = Agent(
+            model="qwen3:8b",
+            memory=MemoryStore(),
+            extra_tools=mcp_bridge.tools,
+            tracer=Tracer(),
+            session_id="cli",
+        )
+        _chat_loop(bot)
 
+
+def _chat_loop(bot: Agent) -> None:
     while True:
         try:
             user_input = input("\nYou > ").strip()

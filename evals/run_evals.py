@@ -12,7 +12,10 @@ A case is either a single "question" or a list of "turns". For multi-turn
 cases, tools are collected across all turns and the reply checks apply to the
 last reply. A turn of "/reset" clears the chat history (saved facts stay).
 Optional per-case settings: "context_budget", "memory" (a temporary fact
-store) and "expect_summarized".
+store), "expect_summarized", and "needs_mcp" (skipped with --no-mcp).
+
+Tools from the servers in mcp_servers.json are given to every case, so the
+existing cases also check that extra tools don't confuse the model.
 """
 
 from __future__ import annotations
@@ -33,11 +36,13 @@ import ollama  # noqa: E402
 import agent.builtin_tools  # noqa: E402,F401 — registers tools
 from agent.agent import Agent  # noqa: E402
 from agent.builtin_tools import get_rag_store  # noqa: E402
+from agent.mcp_client import MCPBridge  # noqa: E402
 from agent.memory import MemoryStore  # noqa: E402
 from agent.tracing import Tracer  # noqa: E402
 
 CASES_PATH = ROOT / "evals" / "cases.json"
 RESULTS_PATH = ROOT / "data" / "eval_results.json"
+MCP_CONFIG_PATH = ROOT / "mcp_servers.json"
 
 
 def _normalize(text: str) -> str:
@@ -77,7 +82,7 @@ def check_case(
     return failures
 
 
-def run_case(case: dict) -> dict:
+def run_case(case: dict, extra_tools: list = ()) -> dict:
     turns = case.get("turns") or [case["question"]]
     tmp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     memory = MemoryStore(os.path.join(tmp_dir.name, "memory.db")) if case.get("memory") else None
@@ -85,6 +90,7 @@ def run_case(case: dict) -> dict:
         tracer=Tracer(path=None),
         session_id=f"eval-{case['id']}",
         memory=memory,
+        extra_tools=extra_tools,
         context_budget=case.get("context_budget"),
     )
 
@@ -156,18 +162,24 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case_ids", nargs="*", help="Only run these case ids")
+    parser.add_argument("--no-mcp", action="store_true", help="Skip tools from mcp_servers.json")
     args = parser.parse_args()
 
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
     if args.case_ids:
         cases = [c for c in cases if c["id"] in args.case_ids]
+    if args.no_mcp:
+        cases = [c for c in cases if not c.get("needs_mcp")]
 
     ensure_ready()
 
     results = []
-    for case in cases:
-        print(f"running {case['id']} ...", flush=True)
-        results.append(run_case(case))
+    with MCPBridge(config_path=None if args.no_mcp else MCP_CONFIG_PATH) as bridge:
+        if bridge.tools:
+            print(f"MCP tools loaded: {[t.name for t in bridge.tools]}")
+        for case in cases:
+            print(f"running {case['id']} ...", flush=True)
+            results.append(run_case(case, bridge.tools))
 
     print_report(results)
 
