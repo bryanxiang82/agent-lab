@@ -49,6 +49,50 @@ class ApprovalError(ValueError):
     """Raised when resolving an approval that doesn't match the pending one."""
 
 
+def make_remember_fact_tool(memory: MemoryStore, session_id: str) -> ToolDef:
+    def remember_fact(fact: str) -> str:
+        if memory.add_fact(session_id, fact):
+            return f"Saved: {fact}"
+        return f"Already known: {fact}"
+
+    return ToolDef(
+        name="remember_fact",
+        description=(
+            "Save a lasting fact about the user (name, role, preferences) "
+            "so it is remembered in future conversations."
+        ),
+        params=[ToolParam(
+            name="fact",
+            description="The fact, as a short sentence, e.g. 'User's name is Bryan'",
+        )],
+        func=remember_fact,
+    )
+
+
+def build_tool_registry(
+    base: ToolRegistry | None,
+    extra_tools: Iterable[ToolDef],
+    memory: MemoryStore | None,
+    session_id: str,
+) -> ToolRegistry:
+    """Base tools plus extras (e.g. from MCP) and, with memory, remember_fact."""
+    tools = base or get_default_registry()
+    extra = list(extra_tools)
+    if memory is not None:
+        extra.append(make_remember_fact_tool(memory, session_id))
+    if extra:
+        tools = tools.copy()
+        for tool_def in extra:
+            tools.register(tool_def)
+    return tools
+
+
+def compose_system_prompt(system_prompt: str, memory: MemoryStore | None) -> str:
+    if memory is not None and system_prompt:
+        return f"{system_prompt} {MEMORY_PROMPT}"
+    return system_prompt
+
+
 class Agent:
     """A single-turn or multi-turn agent that talks to an LLM and can call tools.
 
@@ -90,18 +134,8 @@ class Agent:
         self._queue: list[dict[str, Any]] = []
         self._pending_id: str | None = None
 
-        self.tools = tool_registry or get_default_registry()
-        extra_tools = list(extra_tools)
-        if memory is not None:
-            extra_tools.append(self._remember_fact_tool())
-        if extra_tools:
-            self.tools = self.tools.copy()
-            for tool_def in extra_tools:
-                self.tools.register(tool_def)
-
-        self.system_prompt = system_prompt
-        if memory is not None and system_prompt:
-            self.system_prompt = f"{system_prompt} {MEMORY_PROMPT}"
+        self.tools = build_tool_registry(tool_registry, extra_tools, memory, session_id)
+        self.system_prompt = compose_system_prompt(system_prompt, memory)
         if self.system_prompt:
             self.history.add_system(self.system_prompt)
 
@@ -333,25 +367,6 @@ class Agent:
             )
         message = response.get("message", response)
         return message.get("content") or ""
-
-    def _remember_fact_tool(self) -> ToolDef:
-        def remember_fact(fact: str) -> str:
-            if self.memory.add_fact(self.session_id, fact):
-                return f"Saved: {fact}"
-            return f"Already known: {fact}"
-
-        return ToolDef(
-            name="remember_fact",
-            description=(
-                "Save a lasting fact about the user (name, role, preferences) "
-                "so it is remembered in future conversations."
-            ),
-            params=[ToolParam(
-                name="fact",
-                description="The fact, as a short sentence, e.g. 'User's name is Bryan'",
-            )],
-            func=remember_fact,
-        )
 
     # ---- tools ------------------------------------------------------------
 

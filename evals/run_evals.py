@@ -40,7 +40,10 @@ import ollama  # noqa: E402
 
 import agent.builtin_tools  # noqa: E402,F401 — registers tools
 from agent.agent import Agent  # noqa: E402
+from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
+
 from agent.builtin_tools import get_rag_store  # noqa: E402
+from agent.lg_agent import LangGraphAgent  # noqa: E402
 from agent.mcp_client import MCPBridge  # noqa: E402
 from agent.memory import MemoryStore  # noqa: E402
 from agent.tracing import Tracer  # noqa: E402
@@ -103,17 +106,21 @@ def check_case(
     return failures
 
 
-def run_case(case: dict, extra_tools: list = ()) -> dict:
+def run_case(case: dict, extra_tools: list = (), engine: str = "hand") -> dict:
     turns = case.get("turns") or [case["question"]]
     tmp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     memory = MemoryStore(os.path.join(tmp_dir.name, "memory.db")) if case.get("memory") else None
-    bot = Agent(
+    options = dict(
         tracer=Tracer(path=None),
         session_id=f"eval-{case['id']}",
         memory=memory,
         extra_tools=extra_tools,
         context_budget=case.get("context_budget"),
     )
+    if engine == "langgraph":
+        bot = LangGraphAgent(checkpointer=InMemorySaver(), **options)
+    else:
+        bot = Agent(**options)
 
     for name in case.get("clean_files", []):
         (ROOT / name).unlink(missing_ok=True)
@@ -195,6 +202,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case_ids", nargs="*", help="Only run these case ids")
     parser.add_argument("--no-mcp", action="store_true", help="Skip tools from mcp_servers.json")
+    parser.add_argument(
+        "--engine", choices=["hand", "langgraph"], default="hand",
+        help="Which agent implementation to evaluate",
+    )
     args = parser.parse_args()
 
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
@@ -209,15 +220,17 @@ def main() -> int:
     with MCPBridge(config_path=None if args.no_mcp else MCP_CONFIG_PATH) as bridge:
         if bridge.tools:
             print(f"MCP tools loaded: {[t.name for t in bridge.tools]}")
+        print(f"Engine: {args.engine}")
         for case in cases:
             print(f"running {case['id']} ...", flush=True)
-            results.append(run_case(case, bridge.tools))
+            results.append(run_case(case, bridge.tools, args.engine))
 
     print_report(results)
 
-    RESULTS_PATH.parent.mkdir(exist_ok=True)
-    RESULTS_PATH.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Full results saved to {RESULTS_PATH.relative_to(ROOT)}")
+    results_path = RESULTS_PATH.with_name(f"eval_results_{args.engine}.json")
+    results_path.parent.mkdir(exist_ok=True)
+    results_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Full results saved to {results_path.relative_to(ROOT)}")
 
     return 0 if all(r["passed"] for r in results) else 1
 

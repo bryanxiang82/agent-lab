@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import logging
 import sys
@@ -9,6 +10,7 @@ import sys
 import agent.builtin_tools  # noqa: F401  — registers tools on import
 from agent import Agent
 from agent.builtin_tools import get_rag_store
+from agent.lg_agent import LangGraphAgent
 from agent.mcp_client import MCPBridge
 from agent.memory import MemoryStore
 from agent.tracing import Tracer
@@ -27,16 +29,24 @@ def _ensure_utf8_stdout() -> None:
 
 def main() -> None:
     _ensure_utf8_stdout()
+    parser = argparse.ArgumentParser(description="Agent Lab CLI")
+    parser.add_argument(
+        "--engine", choices=["hand", "langgraph"], default="hand",
+        help="hand: the hand-written agent loop; langgraph: the same agent built on LangGraph",
+    )
+    args = parser.parse_args()
+
     logging.basicConfig(level=logging.INFO, format="  [trace] %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     print("=" * 60)
     print("  Agent Lab  —  LLM Agent with Tool Calling")
-    print("  Model: qwen3:8b via Ollama")
-    print("  Commands:  /reset  /history  /facts  /tools  /ingest  /rag_status  /quit")
+    print(f"  Model: qwen3:8b via Ollama  |  Engine: {args.engine}")
+    print("  Commands:  /reset  /history  /facts  /tools  /graph  /ingest  /rag_status  /quit")
     print("=" * 60)
 
+    engine = LangGraphAgent if args.engine == "langgraph" else Agent
     with MCPBridge() as mcp_bridge:
-        bot = Agent(
+        bot = engine(
             model="qwen3:8b",
             memory=MemoryStore(),
             extra_tools=mcp_bridge.tools,
@@ -46,7 +56,7 @@ def main() -> None:
         _chat_loop(bot)
 
 
-def _chat_loop(bot: Agent) -> None:
+def _chat_loop(bot: Agent | LangGraphAgent) -> None:
     while True:
         try:
             user_input = input("\nYou > ").strip()
@@ -83,6 +93,12 @@ def _chat_loop(bot: Agent) -> None:
                     print(f"  - {fact}")
                 if not facts:
                     print("  (no facts saved yet)")
+                continue
+            elif cmd == "/graph":
+                if isinstance(bot, LangGraphAgent):
+                    print(bot.mermaid())
+                else:
+                    print("  /graph is available with --engine langgraph")
                 continue
             elif cmd == "/tools":
                 for schema in bot.tools.list_schemas():
