@@ -79,7 +79,7 @@ def list_facts() -> list[str]:
 
 
 def _text_docs() -> list[Path]:
-    return sorted(p for p in DOCS_DIR.iterdir() if p.suffix.lower() in TEXT_SUFFIXES)
+    return sorted(p for p in DOCS_DIR.rglob("*") if p.suffix.lower() in TEXT_SUFFIXES)
 
 
 @mcp.resource("docs://index", name="docs_index", mime_type="text/plain")

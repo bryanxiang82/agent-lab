@@ -1,0 +1,22 @@
+[
+  {"id": "server_rename", "question": "What was the FastMCP class renamed to?", "source": "mcp_sdk/migration_guide.md", "text": "FastMCP renamed to MCPServer"},
+  {"id": "ctx_rename", "question": "What does ctx.fastmcp become in v2?", "source": ["mcp_sdk/whats_new.md", "mcp_sdk/migration_guide.md"], "text": "ctx.mcp_server"},
+  {"id": "body_limit", "question": "What is the largest request body a streamable HTTP server accepts?", "source": "mcp_sdk/migration_guide.md", "text": "4 MiB"},
+  {"id": "default_name", "question": "What name does a server report if I don't give it one?", "source": "mcp_sdk/migration_guide.md", "text": "mcp-server"},
+  {"id": "error_rename", "question": "What is McpError called in v2?", "source": "mcp_sdk/migration_guide.md", "text": "McpError renamed to MCPError"},
+  {"id": "timeout_type", "question": "Should I pass timeouts as timedelta objects?", "source": "mcp_sdk/migration_guide.md", "text": "float seconds"},
+  {"id": "timeout_code", "question": "Which error code does a timed-out client request raise now?", "source": "mcp_sdk/migration_guide.md", "text": "-32001"},
+  {"id": "websocket", "question": "Is the WebSocket transport still available?", "source": "mcp_sdk/migration_guide.md", "text": "WebSocket transport removed"},
+  {"id": "env_files", "question": "Does the server still read its settings from a .env file?", "source": "mcp_sdk/migration_guide.md", "text": ".env files are no longer read"},
+  {"id": "sync_handlers", "question": "Do synchronous tool functions block the event loop?", "source": ["mcp_sdk/migration_guide.md", "mcp_sdk/whats_new.md"], "text": "worker thread"},
+  {"id": "telemetry", "question": "Is tracing telemetry switched on out of the box?", "source": "mcp_sdk/migration_guide.md", "text": "OpenTelemetry is on by default"},
+  {"id": "test_helper", "question": "What replaces create_connected_server_and_client_session for tests?", "source": ["mcp_sdk/migration_guide.md", "mcp_sdk/whats_new.md"], "text": "create_connected_server_and_client_session"},
+  {"id": "http_library", "question": "Which HTTP client library does the SDK use now instead of httpx?", "source": "mcp_sdk/migration_guide.md", "text": "httpx2"},
+  {"id": "handshake", "question": "Does the 2026-07-28 protocol still use an initialize handshake?", "source": "mcp_sdk/whats_new.md", "text": "No handshake"},
+  {"id": "ping", "question": "Is the ping request still part of the protocol?", "source": "mcp_sdk/whats_new.md", "text": "ping is removed"},
+  {"id": "ask_user", "question": "How can a tool ask the user a question in the middle of a call?", "source": "mcp_sdk/whats_new.md", "text": "Resolve"},
+  {"id": "sample_embedding", "question": "Which embedding model does Agent Lab use?", "source": "sample.txt", "text": "nomic-embed-text"},
+  {"id": "sample_formats", "question": "What file types can be loaded into the knowledge base?", "source": "sample.txt", "text": "PDF, TXT, Markdown"},
+  {"id": "zh_default_name", "question": "如果不指定名称，MCP 服务器默认叫什么名字？", "source": "mcp_sdk/migration_guide.md", "text": "mcp-server"},
+  {"id": "zh_body_limit", "question": "流式 HTTP 请求体的大小上限是多少？", "source": "mcp_sdk/migration_guide.md", "text": "4 MiB"}
+]

@@ -94,8 +94,11 @@ def _chat_loop(bot: Agent) -> None:
                 store = get_rag_store()
                 print("  Ingesting documents from docs/ ...")
                 try:
-                    doc_count, chunk_count = store.ingest(verbose=True)
-                    print(f"  Done: {doc_count} document(s), {chunk_count} chunk(s) indexed.")
+                    s = store.ingest(verbose=True)
+                    print(
+                        f"  Done: {s['files']} file(s), {s['chunks']} chunk(s) "
+                        f"({s['added']} added, {s['updated']} updated, {s['removed']} removed)."
+                    )
                 except (FileNotFoundError, ValueError) as exc:
                     print(f"  Error: {exc}")
                 continue

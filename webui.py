@@ -177,7 +177,10 @@ with st.sidebar:
     if st.button("Ingest docs", use_container_width=True):
         try:
             result = api_ingest()
-            st.success(f"Ingested {result['documents']} doc(s), {result['chunks']} chunk(s)")
+            st.success(
+                f"{result['files']} file(s), {result['chunks']} chunk(s): "
+                f"{result['added']} added, {result['updated']} updated, {result['removed']} removed"
+            )
         except requests.RequestException as exc:
             st.error(f"Ingest failed: {exc}")
 

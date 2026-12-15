@@ -66,8 +66,12 @@ class SessionInfo(BaseModel):
     last_active: str | None
 
 class IngestResponse(BaseModel):
-    documents: int
+    files: int
     chunks: int
+    added: int
+    updated: int
+    removed: int
+    unchanged: int
 
 # ---------------------------------------------------------------------------
 # Routes
@@ -168,14 +172,14 @@ def delete_session(session_id: str):
 
 
 @app.post("/ingest", response_model=IngestResponse)
-def ingest_documents():
-    """Ingest documents from the docs/ directory into the RAG store."""
+def ingest_documents(rebuild: bool = False):
+    """Index new and changed files in docs/ (all files with ?rebuild=true)."""
     store = get_rag_store()
     try:
-        doc_count, chunk_count = store.ingest(verbose=False)
+        stats = store.ingest(rebuild=rebuild)
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return IngestResponse(documents=doc_count, chunks=chunk_count)
+    return IngestResponse(**stats)
 
 
 @app.get("/tools")

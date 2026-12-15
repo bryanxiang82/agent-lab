@@ -111,6 +111,24 @@
     "reply_contains": ["agent lab project overview"]
   },
   {
+    "id": "sdk_rename_cited",
+    "question": "In version 2 of the MCP Python SDK, what is the FastMCP class called now? Answer from the knowledge base and name the source file.",
+    "expect_tools": ["search_knowledge_base"],
+    "reply_contains": ["mcpserver", ".md"]
+  },
+  {
+    "id": "sdk_body_limit",
+    "question": "According to the knowledge base, how large can a Streamable HTTP request body be in the MCP Python SDK v2?",
+    "expect_tools": ["search_knowledge_base"],
+    "reply_contains": ["4 mib"]
+  },
+  {
+    "id": "sdk_default_name_zh",
+    "question": "根据知识库，MCP Python SDK v2 中如果不给服务器指定名称，它默认叫什么？",
+    "expect_tools": ["search_knowledge_base"],
+    "reply_contains": ["mcp-server"]
+  },
+  {
     "id": "write_approved",
     "needs_mcp": true,
     "question": "Save a file named eval_approved.txt in the workspace containing exactly: hello from agent lab",
