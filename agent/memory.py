@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS facts (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_facts_session ON facts(session_id);
+
+CREATE TABLE IF NOT EXISTS pending_approvals (
+    session_id TEXT PRIMARY KEY,
+    state      TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -69,7 +75,24 @@ class MemoryStore:
         self._conn.commit()
         return True
 
+    def save_pending(self, session_id: str, state: dict[str, Any] | None) -> None:
+        """Store (or clear, when state is None) a paused turn's tool-call queue."""
+        if state is None:
+            self._conn.execute("DELETE FROM pending_approvals WHERE session_id = ?", (session_id,))
+        else:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO pending_approvals (session_id, state) VALUES (?, ?)",
+                (session_id, json.dumps(state, ensure_ascii=False)),
+            )
+        self._conn.commit()
+
     # ---- read --------------------------------------------------------------
+
+    def load_pending(self, session_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT state FROM pending_approvals WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return json.loads(row["state"]) if row else None
 
     def list_facts(self, session_id: str) -> list[str]:
         rows = self._conn.execute(
@@ -111,13 +134,17 @@ class MemoryStore:
     # ---- delete ------------------------------------------------------------
 
     def delete_messages(self, session_id: str) -> int:
-        """Delete a session's messages but keep its long-term facts."""
+        """Delete a session's messages (and any paused turn) but keep its facts."""
         cursor = self._conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+        self._conn.execute("DELETE FROM pending_approvals WHERE session_id = ?", (session_id,))
         self._conn.commit()
         return cursor.rowcount
 
     def delete_session(self, session_id: str) -> int:
-        """Delete a session's messages and facts. Returns number of rows deleted."""
+        """Delete a session's messages, facts and any paused turn.
+
+        Returns the number of messages and facts deleted.
+        """
         deleted = 0
         for table in ("messages", "facts"):
             cursor = self._conn.execute(
@@ -125,6 +152,7 @@ class MemoryStore:
                 (session_id,),
             )
             deleted += cursor.rowcount
+        self._conn.execute("DELETE FROM pending_approvals WHERE session_id = ?", (session_id,))
         self._conn.commit()
         return deleted
 

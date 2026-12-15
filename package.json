@@ -1,0 +1,8 @@
+{
+  "name": "agent-lab-mcp-servers",
+  "private": true,
+  "description": "Node-based MCP servers used by agent/mcp_client.py (see mcp_servers.json)",
+  "dependencies": {
+    "@modelcontextprotocol/server-filesystem": "2.4.2"
+  }
+}

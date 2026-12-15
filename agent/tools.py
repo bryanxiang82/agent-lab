@@ -42,6 +42,8 @@ class ToolDef:
     # A ready-made JSON Schema for the parameters (e.g. from an MCP server);
     # when set, it is used instead of building one from `params`.
     schema: dict | None = None
+    # The agent pauses and asks the user before running this tool.
+    requires_approval: bool = False
 
     def to_ollama_schema(self) -> dict:
         """Convert to the Ollama / OpenAI function-calling tool schema."""

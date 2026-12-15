@@ -9,6 +9,9 @@ build/
 eggs/
 *.egg
 
+# Node MCP servers (installed with `npm install`)
+node_modules/
+
 # Virtual environments
 .venv/
 venv/
@@ -29,6 +32,10 @@ data/
 
 # Scratch output unrelated to the agent
 _template_extract/
+
+# Files the agent writes through the workspace MCP server
+workspace/*
+!workspace/.gitkeep
 
 # Compiled C++ / Java output
 *.exe

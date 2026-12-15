@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Iterable
+import uuid
+from typing import Any, Iterable, Iterator
 
 from .chat_history import ChatHistory
 from .client import DEFAULT_NUM_CTX, OllamaClient
@@ -36,7 +37,16 @@ SUMMARY_PROMPT = (
     "corrected it. Keep the whole summary under 150 words."
 )
 
+REJECTED_RESULT = json.dumps({"error": "The user declined to run this tool."})
+CANCELLED_RESULT = json.dumps(
+    {"error": "Not run: the user sent a new message instead of approving this tool."}
+)
+
 REPLY_RESERVE_TOKENS = 1024
+
+
+class ApprovalError(ValueError):
+    """Raised when resolving an approval that doesn't match the pending one."""
 
 
 class Agent:
@@ -46,6 +56,10 @@ class Agent:
       1. Send the (compacted) chat history to the LLM.
       2. If the LLM returns tool_calls, execute them and feed results back.
       3. Repeat until the LLM produces a final text answer (no tool calls).
+
+    Tools marked requires_approval pause the turn instead of running. The
+    pending call is exposed as `pending`; call resolve() / resolve_stream()
+    with the user's decision to continue the turn.
     """
 
     def __init__(
@@ -71,6 +85,10 @@ class Agent:
         self.session_id = session_id
         self.last_trace: TurnTrace | None = None
         self._trace: TurnTrace | None = None
+        # Tool calls from the last assistant message that haven't run yet.
+        # Each item: {"name", "args"} plus "decision" once the user decided.
+        self._queue: list[dict[str, Any]] = []
+        self._pending_id: str | None = None
 
         self.tools = tool_registry or get_default_registry()
         extra_tools = list(extra_tools)
@@ -95,89 +113,49 @@ class Agent:
     # ---- public API -------------------------------------------------------
 
     def chat(self, user_input: str, verbose: bool = False) -> str:
-        """Process one user turn and return the final assistant text."""
-        self.history.add_user(user_input)
-        tool_schemas = self.tools.list_schemas() or None
-        trace = self._start_trace(user_input)
+        """Process one user turn and return the final assistant text.
 
-        content = ""
-        try:
-            for _ in range(self.max_tool_rounds):
-                messages = self._build_context(trace)
-                started = time.perf_counter()
-                response = self.client.chat(messages=messages, tools=tool_schemas)
-                self._record_llm(trace, started, response, messages)
+        Returns "" if the turn paused for approval; check `pending`.
+        """
+        return self._collect(self._turn(user_input, stream=False, verbose=verbose))
 
-                message = response.get("message", response)
-                content = message.get("content") or ""
-                tool_calls = message.get("tool_calls")
-
-                self.history.add_assistant(content, tool_calls)
-
-                if verbose and content:
-                    print(f"  [assistant] {content}")
-
-                if not tool_calls:
-                    return content
-
-                for tc in tool_calls:
-                    fn_name, fn_args = self._parse_tool_call(tc)
-                    if verbose:
-                        print(f"  [tool call] {fn_name}({fn_args})")
-                    result = self._run_tool(trace, fn_name, fn_args)
-                    if verbose:
-                        print(f"  [tool result] {result}")
-
-            return content
-        finally:
-            self._finish_trace(trace, content)
-
-    def chat_stream(self, user_input: str):
+    def chat_stream(self, user_input: str) -> Iterator[dict]:
         """Process one user turn as a generator of streaming events.
 
         Yields event dicts:
           - {"type": "token", "text": <delta>}  streamed answer text
-          - {"type": "tool", "name": ..., "args": ...}  a tool was called
+          - {"type": "tool", "name": ..., "args": ...}  a tool is running
+          - {"type": "approval_required", "id", "name", "args"}  paused; last event
           - {"type": "done", "reply": <full text>}  final answer complete
         """
-        self.history.add_user(user_input)
-        tool_schemas = self.tools.list_schemas() or None
-        trace = self._start_trace(user_input)
+        return self._turn(user_input, stream=True)
 
-        content = ""
-        try:
-            for _ in range(self.max_tool_rounds):
-                content = ""
-                tool_calls: list = []
-                messages = self._build_context(trace)
-                started = time.perf_counter()
-                last_chunk: Any = None
+    def resolve(self, approval_id: str, approved: bool, verbose: bool = False) -> str:
+        """Apply the user's decision to the pending tool call and continue."""
+        return self._collect(self._resume(approval_id, approved, stream=False, verbose=verbose))
 
-                for chunk in self.client.chat_stream(messages, tool_schemas):
-                    last_chunk = chunk
-                    message = chunk.get("message", chunk)
-                    delta = message.get("content") or ""
-                    if delta:
-                        content += delta
-                        yield {"type": "token", "text": delta}
-                    if message.get("tool_calls"):
-                        tool_calls.extend(message["tool_calls"])
+    def resolve_stream(self, approval_id: str, approved: bool) -> Iterator[dict]:
+        """Like resolve(), but streams the rest of the turn as events."""
+        self._check_pending(approval_id)
+        return self._resume(approval_id, approved, stream=True)
 
-                self._record_llm(trace, started, last_chunk, messages)
-                self.history.add_assistant(content, tool_calls)
+    @property
+    def pending(self) -> dict[str, Any] | None:
+        """The tool call waiting for approval: {"id", "name", "args"}, or None."""
+        if self._pending_id is None:
+            return None
+        call = self._queue[0]
+        return {"id": self._pending_id, "name": call["name"], "args": call["args"]}
 
-                if not tool_calls:
-                    yield {"type": "done", "reply": content}
-                    return
+    def pending_state(self) -> dict[str, Any] | None:
+        """Everything needed to restore a paused turn, for persistence."""
+        if self._pending_id is None:
+            return None
+        return {"id": self._pending_id, "queue": self._queue}
 
-                for tc in tool_calls:
-                    fn_name, fn_args = self._parse_tool_call(tc)
-                    yield {"type": "tool", "name": fn_name, "args": fn_args}
-                    self._run_tool(trace, fn_name, fn_args)
-
-            yield {"type": "done", "reply": content}
-        finally:
-            self._finish_trace(trace, content)
+    def restore_pending(self, state: dict[str, Any] | None) -> None:
+        self._queue = list(state["queue"]) if state else []
+        self._pending_id = state["id"] if state else None
 
     def reset(self) -> None:
         """Clear conversation history (keeps system prompt and saved facts)."""
@@ -186,9 +164,149 @@ class Agent:
         for m in system_msgs:
             self.history.messages.append(m)
         self.context.reset()
+        self.restore_pending(None)
 
     def facts(self) -> list[str]:
         return self.memory.list_facts(self.session_id) if self.memory else []
+
+    # ---- turn loop --------------------------------------------------------
+
+    @staticmethod
+    def _collect(events: Iterator[dict]) -> str:
+        reply = ""
+        for event in events:
+            if event["type"] == "done":
+                reply = event["reply"]
+        return reply
+
+    def _turn(self, user_input: str, stream: bool, verbose: bool = False) -> Iterator[dict]:
+        trace = self._start_trace(user_input)
+        content = ""
+        try:
+            self._cancel_pending(trace)
+            self.history.add_user(user_input)
+            content = yield from self._run(trace, stream, verbose)
+        finally:
+            self._finish_trace(trace, content)
+
+    def _resume(
+        self, approval_id: str, approved: bool, stream: bool, verbose: bool = False
+    ) -> Iterator[dict]:
+        self._check_pending(approval_id)
+        call = self._queue[0]
+        decision = "approved" if approved else "rejected"
+        trace = self._start_trace(f"[{decision} {call['name']}]")
+        content = ""
+        try:
+            call["decision"] = decision
+            self._pending_id = None
+            if trace:
+                trace.record_approval(call["name"], call["args"], decision)
+            content = yield from self._run(trace, stream, verbose)
+        finally:
+            self._finish_trace(trace, content)
+
+    def _run(self, trace: TurnTrace | None, stream: bool, verbose: bool) -> Iterator[dict]:
+        """Drive the model/tool loop. Returns the final text (generator return)."""
+        tool_schemas = self.tools.list_schemas() or None
+        content = ""
+        for _ in range(self.max_tool_rounds):
+            if self._queue:
+                paused = yield from self._drain_queue(trace, verbose)
+                if paused:
+                    return ""
+
+            messages = self._build_context(trace)
+            content, tool_calls = yield from self._generate(trace, messages, tool_schemas, stream)
+            self.history.add_assistant(content, tool_calls)
+            if verbose and content:
+                print(f"  [assistant] {content}")
+
+            if not tool_calls:
+                yield {"type": "done", "reply": content}
+                return content
+
+            self._queue = [self._parse_tool_call(tc) for tc in tool_calls]
+
+        # Round limit reached: still run the last requested tools, but don't
+        # ask the model again.
+        paused = yield from self._drain_queue(trace, verbose)
+        if paused:
+            return ""
+        yield {"type": "done", "reply": content}
+        return content
+
+    def _generate(
+        self,
+        trace: TurnTrace | None,
+        messages: list[dict],
+        tool_schemas: list[dict] | None,
+        stream: bool,
+    ) -> Iterator[dict]:
+        """One LLM call. Yields token events when streaming; returns (content, tool_calls)."""
+        started = time.perf_counter()
+        if not stream:
+            response = self.client.chat(messages=messages, tools=tool_schemas)
+            self._record_llm(trace, started, response, messages)
+            message = response.get("message", response)
+            return message.get("content") or "", list(message.get("tool_calls") or [])
+
+        content, tool_calls, last_chunk = "", [], None
+        for chunk in self.client.chat_stream(messages, tool_schemas):
+            last_chunk = chunk
+            message = chunk.get("message", chunk)
+            delta = message.get("content") or ""
+            if delta:
+                content += delta
+                yield {"type": "token", "text": delta}
+            if message.get("tool_calls"):
+                tool_calls.extend(message["tool_calls"])
+        self._record_llm(trace, started, last_chunk, messages)
+        return content, tool_calls
+
+    def _drain_queue(self, trace: TurnTrace | None, verbose: bool) -> Iterator[dict]:
+        """Run queued tool calls in order. Returns True if paused for approval."""
+        while self._queue:
+            call = self._queue[0]
+            name, args = call["name"], call["args"]
+            tool_def = self.tools.get(name)
+            decision = call.get("decision")
+
+            if tool_def and tool_def.requires_approval and decision is None:
+                self._pending_id = uuid.uuid4().hex[:12]
+                if trace:
+                    trace.record_approval(name, args, "requested")
+                if verbose:
+                    print(f"  [approval needed] {name}({args})")
+                yield {"type": "approval_required", **self.pending}
+                return True
+
+            self._queue.pop(0)
+            if decision == "rejected":
+                self.history.add_tool_result(REJECTED_RESULT)
+                continue
+
+            yield {"type": "tool", "name": name, "args": args}
+            if verbose:
+                print(f"  [tool call] {name}({args})")
+            result = self._run_tool(trace, name, args)
+            if verbose:
+                print(f"  [tool result] {result}")
+        return False
+
+    def _check_pending(self, approval_id: str) -> None:
+        if self._pending_id is None:
+            raise ApprovalError("No tool call is waiting for approval.")
+        if approval_id != self._pending_id:
+            raise ApprovalError(f"Approval {approval_id!r} is not the pending one.")
+
+    def _cancel_pending(self, trace: TurnTrace | None) -> None:
+        """A new user message abandons any queued tool calls."""
+        for call in self._queue:
+            self.history.add_tool_result(CANCELLED_RESULT)
+            if trace and self._pending_id:
+                trace.record_approval(call["name"], call["args"], "cancelled")
+        self.restore_pending(None)
 
     # ---- context ----------------------------------------------------------
 
@@ -238,12 +356,12 @@ class Agent:
     # ---- tools ------------------------------------------------------------
 
     @staticmethod
-    def _parse_tool_call(tc: Any) -> tuple[str, dict]:
+    def _parse_tool_call(tc: Any) -> dict[str, Any]:
         fn = tc.get("function", {})
         fn_args = fn.get("arguments") or {}
         if isinstance(fn_args, str):
             fn_args = json.loads(fn_args)
-        return fn.get("name", ""), fn_args
+        return {"name": fn.get("name", ""), "args": dict(fn_args)}
 
     def _run_tool(self, trace: TurnTrace | None, name: str, args: dict) -> str:
         started = time.perf_counter()

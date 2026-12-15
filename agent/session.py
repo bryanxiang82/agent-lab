@@ -34,6 +34,7 @@ class SessionManager:
     - First message to a new session_id creates a fresh Agent.
     - Returning to an existing session restores history from SQLite.
     - Every message (user, assistant, tool) is auto-saved.
+    - A turn paused for approval is saved too, so it survives a restart.
     """
 
     def __init__(
@@ -64,6 +65,7 @@ class SessionManager:
         saved_history = self.memory.load_history(session_id)
         if saved_history:
             bot.history.messages.extend(saved_history)
+        bot.restore_pending(self.memory.load_pending(session_id))
 
         self._agents[session_id] = bot
         return bot
@@ -72,59 +74,78 @@ class SessionManager:
         """Process a user message and return the response with metadata.
 
         Returns a dict with:
-          - reply: the assistant's final text
+          - reply: the assistant's final text ("" if paused for approval)
           - tool_calls: list of tool calls made during this turn
+          - pending_approval: the tool call waiting for approval, or None
         """
         bot = self._get_or_create_agent(session_id)
-
         history_before = len(bot.history.messages)
-
-        self.memory.save_message(session_id, "user", message)
-
-        reply = bot.chat(message)
-
-        new_messages = bot.history.messages[history_before:]
-        tool_calls_made: list[dict] = []
-        for msg in new_messages:
-            role = msg["role"]
-            content = msg.get("content", "")
-            tcs = msg.get("tool_calls")
-
-            if role == "assistant":
-                tcs_normalized = _normalize_tool_calls(tcs)
-                self.memory.save_message(session_id, role, content, tcs_normalized)
-                if tcs_normalized:
-                    tool_calls_made.extend(tcs_normalized)
-            elif role == "tool":
-                self.memory.save_message(session_id, role, content)
-
-        return {"reply": reply, "tool_calls": tool_calls_made}
+        try:
+            reply = bot.chat(message)
+        finally:
+            tool_calls = self._persist(session_id, bot, history_before)
+        return {"reply": reply, "tool_calls": tool_calls, "pending_approval": bot.pending}
 
     def chat_stream(self, session_id: str, message: str):
         """Stream a user turn, yielding agent events, then persist to SQLite.
 
-        Yields the same event dicts as Agent.chat_stream. After the stream
-        completes, all new assistant/tool messages are saved to memory.
+        Yields the same event dicts as Agent.chat_stream.
         """
         bot = self._get_or_create_agent(session_id)
         history_before = len(bot.history.messages)
+        try:
+            yield from bot.chat_stream(message)
+        finally:
+            self._persist(session_id, bot, history_before)
 
-        self.memory.save_message(session_id, "user", message)
+    def resolve(self, session_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
+        """Approve or reject the pending tool call and continue the turn.
 
-        yield from bot.chat_stream(message)
+        Raises ApprovalError if approval_id doesn't match the pending call.
+        """
+        bot = self._get_or_create_agent(session_id)
+        history_before = len(bot.history.messages)
+        try:
+            reply = bot.resolve(approval_id, approved)
+        finally:
+            tool_calls = self._persist(session_id, bot, history_before)
+        return {"reply": reply, "tool_calls": tool_calls, "pending_approval": bot.pending}
 
-        new_messages = bot.history.messages[history_before:]
-        for msg in new_messages:
+    def resolve_stream(self, session_id: str, approval_id: str, approved: bool):
+        """Like resolve(), streaming events. Validates before returning the stream,
+        so a stale approval_id raises ApprovalError immediately."""
+        bot = self._get_or_create_agent(session_id)
+        events = bot.resolve_stream(approval_id, approved)
+        history_before = len(bot.history.messages)
+
+        def stream():
+            try:
+                yield from events
+            finally:
+                self._persist(session_id, bot, history_before)
+
+        return stream()
+
+    def get_pending(self, session_id: str) -> dict[str, Any] | None:
+        return self._get_or_create_agent(session_id).pending
+
+    def _persist(self, session_id: str, bot: Agent, history_before: int) -> list[dict]:
+        """Save messages added since history_before, plus the paused-turn state.
+
+        Returns the tool calls the assistant made in those messages.
+        """
+        tool_calls_made: list[dict] = []
+        for msg in bot.history.messages[history_before:]:
             role = msg["role"]
             content = msg.get("content", "")
-            tcs = msg.get("tool_calls")
-
             if role == "assistant":
-                self.memory.save_message(
-                    session_id, role, content, _normalize_tool_calls(tcs)
-                )
-            elif role == "tool":
+                tcs = _normalize_tool_calls(msg.get("tool_calls"))
+                self.memory.save_message(session_id, role, content, tcs)
+                tool_calls_made.extend(tcs or [])
+            elif role in ("user", "tool"):
                 self.memory.save_message(session_id, role, content)
+        self.memory.save_pending(session_id, bot.pending_state())
+        return tool_calls_made
 
     def get_history(self, session_id: str) -> list[dict[str, Any]]:
         return self.memory.load_history(session_id)

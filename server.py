@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from agent.agent import ApprovalError
 from agent.builtin_tools import get_rag_store
 from agent.mcp_client import MCPBridge
 from agent.session import SessionManager
@@ -51,6 +52,13 @@ class ChatResponse(BaseModel):
     session_id: str
     reply: str
     tool_calls: list[dict] = []
+    pending_approval: dict | None = Field(
+        None, description="Tool call waiting for approval: {id, name, args}"
+    )
+
+class ApprovalRequest(BaseModel):
+    approval_id: str = Field(..., description="The id from pending_approval")
+    approved: bool = Field(..., description="True to run the tool, False to decline")
 
 class SessionInfo(BaseModel):
     session_id: str
@@ -69,21 +77,49 @@ class IngestResponse(BaseModel):
 def chat(req: ChatRequest):
     """Send a message and get an agent response."""
     result = session_mgr.chat(req.session_id, req.message)
-    return ChatResponse(
-        session_id=req.session_id,
-        reply=result["reply"],
-        tool_calls=result["tool_calls"],
+    return ChatResponse(session_id=req.session_id, **result)
+
+
+def _sse(events):
+    return StreamingResponse(
+        (f"data: {json.dumps(ev, ensure_ascii=False)}\n\n" for ev in events),
+        media_type="text/event-stream",
     )
 
 
 @app.post("/chat/stream")
 def chat_stream(req: ChatRequest):
-    """Send a message and stream the response as Server-Sent Events."""
-    def event_gen():
-        for ev in session_mgr.chat_stream(req.session_id, req.message):
-            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+    """Send a message and stream the response as Server-Sent Events.
 
-    return StreamingResponse(event_gen(), media_type="text/event-stream")
+    If a tool needs approval, the stream ends with an approval_required event.
+    """
+    return _sse(session_mgr.chat_stream(req.session_id, req.message))
+
+
+@app.get("/sessions/{session_id}/pending")
+def get_pending(session_id: str):
+    """The tool call waiting for approval in this session, if any."""
+    return {"session_id": session_id, "pending_approval": session_mgr.get_pending(session_id)}
+
+
+@app.post("/sessions/{session_id}/approval", response_model=ChatResponse)
+def resolve_approval(session_id: str, req: ApprovalRequest):
+    """Approve or reject the pending tool call and continue the turn."""
+    try:
+        result = session_mgr.resolve(session_id, req.approval_id, req.approved)
+    except ApprovalError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return ChatResponse(session_id=session_id, **result)
+
+
+@app.post("/sessions/{session_id}/approval/stream")
+def resolve_approval_stream(session_id: str, req: ApprovalRequest):
+    """Like /approval, but streams the rest of the turn as Server-Sent Events."""
+    try:
+        events = session_mgr.resolve_stream(session_id, req.approval_id, req.approved)
+    except ApprovalError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return _sse(events)
 
 
 @app.get("/sessions", response_model=list[SessionInfo])

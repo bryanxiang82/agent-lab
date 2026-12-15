@@ -14,6 +14,11 @@ last reply. A turn of "/reset" clears the chat history (saved facts stay).
 Optional per-case settings: "context_budget", "memory" (a temporary fact
 store), "expect_summarized", and "needs_mcp" (skipped with --no-mcp).
 
+Approval requests are answered with the case's "approval" ("approve" or
+"reject"). A case without that key fails if anything asks for approval.
+"expect_approval" requires a request; "clean_files" deletes files first;
+"expect_file" ({"path", "contains"}) and "expect_no_file" check the result.
+
 Tools from the servers in mcp_servers.json are given to every case, so the
 existing cases also check that extra tools don't confuse the model.
 """
@@ -54,12 +59,28 @@ def check_case(
     tools_called: list[str],
     reply: str,
     summarized: bool = False,
+    approvals: list[str] = (),
 ) -> list[str]:
     """Return a list of failure reasons (empty means pass)."""
     failures: list[str] = []
 
     if case.get("expect_summarized") and not summarized:
         failures.append("expected the history to be summarized")
+
+    if "approval" not in case and approvals:
+        failures.append(f"unexpected approval request for {approvals}")
+    if case.get("expect_approval") and not approvals:
+        failures.append("expected an approval request")
+
+    expect_file = case.get("expect_file")
+    if expect_file:
+        path = ROOT / expect_file["path"]
+        if not path.exists():
+            failures.append(f"expected file {expect_file['path']}")
+        elif expect_file.get("contains", "").lower() not in path.read_text(encoding="utf-8").lower():
+            failures.append(f"{expect_file['path']} missing {expect_file['contains']!r}")
+    if case.get("expect_no_file") and (ROOT / case["expect_no_file"]).exists():
+        failures.append(f"file {case['expect_no_file']} should not exist")
 
     for name in case.get("expect_tools", []):
         if name not in tools_called:
@@ -94,7 +115,11 @@ def run_case(case: dict, extra_tools: list = ()) -> dict:
         context_budget=case.get("context_budget"),
     )
 
-    reply, tools_called, traces = "", [], []
+    for name in case.get("clean_files", []):
+        (ROOT / name).unlink(missing_ok=True)
+
+    reply, tools_called, traces, approvals = "", [], [], []
+    approve = case.get("approval") == "approve"
     try:
         for user_input in turns:
             if user_input == "/reset":
@@ -103,8 +128,14 @@ def run_case(case: dict, extra_tools: list = ()) -> dict:
             reply = bot.chat(user_input)
             traces.append(bot.last_trace)
             tools_called.extend(bot.last_trace.tool_names)
+            # Answer approval requests with the case's decision (reject if none).
+            while bot.pending:
+                approvals.append(bot.pending["name"])
+                reply = bot.resolve(bot.pending["id"], approved=approve)
+                traces.append(bot.last_trace)
+                tools_called.extend(bot.last_trace.tool_names)
         summarized = any(t.summarized for t in traces)
-        failures = check_case(case, tools_called, reply, summarized)
+        failures = check_case(case, tools_called, reply, summarized, approvals)
     except Exception as exc:  # noqa: BLE001 — report any failure as a failed case
         failures = [f"error: {exc}"]
     finally:
@@ -119,6 +150,7 @@ def run_case(case: dict, extra_tools: list = ()) -> dict:
         "passed": not failures,
         "failures": failures,
         "tools_called": tools_called,
+        "approvals": approvals,
         "reply": reply,
         "latency": round(sum(t.total_seconds for t in traces), 3) if traces else None,
         "traces": [t.to_dict() for t in traces],

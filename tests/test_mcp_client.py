@@ -27,6 +27,8 @@ def bridge(tmp_path_factory):
             "args": [str(ROOT / "mcp_server.py")],
             "env": {"AGENT_LAB_MEMORY_DB": str(tmp / "memory.db")},
             "include_tools": ["calculate", "unit_convert", "remember_fact"],
+            "approve_tools": ["remember_fact"],
+            "tool_notes": {"calculate": "Use Python syntax."},
         },
         "broken": {"command": "definitely-not-a-real-command-xyz"},
     })
@@ -41,6 +43,13 @@ def tools_by_name(bridge: MCPBridge) -> dict:
 def test_tools_are_prefixed_and_filtered(bridge):
     assert set(tools_by_name(bridge)) == {"lab_calculate", "lab_unit_convert", "lab_remember_fact"}
     assert bridge.servers["lab"] == ["calculate", "unit_convert", "remember_fact"]
+
+
+def test_approval_policy_and_notes(bridge):
+    tools = tools_by_name(bridge)
+    assert tools["lab_remember_fact"].requires_approval is True
+    assert tools["lab_calculate"].requires_approval is False
+    assert tools["lab_calculate"].description.endswith("\nUse Python syntax.")
 
 
 def test_broken_server_is_skipped(bridge):

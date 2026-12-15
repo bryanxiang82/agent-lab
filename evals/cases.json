@@ -109,5 +109,25 @@
     "question": "Open the file docs/sample.txt and tell me its title line.",
     "expect_tools": ["filesystem_read_text_file"],
     "reply_contains": ["agent lab project overview"]
+  },
+  {
+    "id": "write_approved",
+    "needs_mcp": true,
+    "question": "Save a file named eval_approved.txt in the workspace containing exactly: hello from agent lab",
+    "approval": "approve",
+    "clean_files": ["workspace/eval_approved.txt"],
+    "expect_approval": true,
+    "expect_tools": ["workspace_write_file"],
+    "expect_file": {"path": "workspace/eval_approved.txt", "contains": "hello from agent lab"}
+  },
+  {
+    "id": "write_rejected",
+    "needs_mcp": true,
+    "question": "Save a file named eval_rejected.txt in the workspace containing exactly: this should not be written",
+    "approval": "reject",
+    "clean_files": ["workspace/eval_rejected.txt"],
+    "expect_approval": true,
+    "forbid_tools": ["workspace_write_file"],
+    "expect_no_file": "workspace/eval_rejected.txt"
   }
 ]

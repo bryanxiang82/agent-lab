@@ -1,10 +1,15 @@
 """MCP client bridge — give the Agent tools from external MCP servers.
 
 Servers are listed in mcp_servers.json, in the same shape Cursor uses, plus
-an optional "include_tools" allow-list:
+optional keys:
+  - "include_tools": allow-list of tool names to load
+  - "approve_tools": tool names (or "all") that need user approval to run
+  - "tool_notes": extra text appended to a tool's description
+  - "cwd": working directory, relative to the project root
 
     {"mcpServers": {"filesystem": {
-        "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+        "command": "node",
+        "args": ["node_modules/@modelcontextprotocol/server-filesystem/dist/index.js", "."],
         "include_tools": ["list_directory", "read_text_file"]}}}
 
 Each server runs as a subprocess for as long as the bridge is open. MCP is
@@ -100,23 +105,29 @@ class MCPBridge:
             command=spec["command"],
             args=spec.get("args", []),
             env={**os.environ, **spec.get("env", {})},
-            cwd=spec.get("cwd", self.cwd),
+            cwd=str(Path(self.cwd) / spec["cwd"]) if "cwd" in spec else self.cwd,
         )
         client_cm = self._portal.wrap_async_context_manager(Client(params))
         client = client_cm.__enter__()
         self._client_cms.append(client_cm)
 
         include = spec.get("include_tools")
+        approve = spec.get("approve_tools", [])
+        notes = spec.get("tool_notes", {})
         listed = self._portal.call(client.list_tools).tools
         names = []
         for tool in listed:
             if include is not None and tool.name not in include:
                 continue
+            description = tool.description or tool.name
+            if tool.name in notes:
+                description = f"{description}\n{notes[tool.name]}"
             self.tools.append(ToolDef(
                 name=f"{server}_{tool.name}",
-                description=tool.description or tool.name,
+                description=description,
                 schema=tool.input_schema,
                 func=partial(self._call, client, tool.name),
+                requires_approval=approve == "all" or tool.name in approve,
             ))
             names.append(tool.name)
         self.servers[server] = names

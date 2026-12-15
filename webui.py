@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any, Callable
 
 import requests
 import streamlit as st
@@ -25,6 +26,22 @@ def api_chat(session_id: str, message: str) -> dict:
     )
     resp.raise_for_status()
     return resp.json()
+
+
+def api_resolve(session_id: str, approval_id: str, approved: bool) -> dict:
+    resp = requests.post(
+        f"{API_BASE}/sessions/{session_id}/approval",
+        json={"approval_id": approval_id, "approved": approved},
+        timeout=REQUEST_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def api_get_pending(session_id: str) -> dict | None:
+    resp = requests.get(f"{API_BASE}/sessions/{session_id}/pending", timeout=REQUEST_TIMEOUT)
+    resp.raise_for_status()
+    return resp.json().get("pending_approval")
 
 
 def api_get_history(session_id: str) -> list[dict]:
@@ -61,18 +78,13 @@ def api_get_facts(session_id: str) -> list[str]:
     return resp.json().get("facts", [])
 
 
-def api_chat_stream(session_id: str, message: str, tool_sink: list[dict]):
-    """Generator yielding answer text deltas from the SSE endpoint.
+def stream_events(path: str, payload: dict, sink: dict[str, Any]):
+    """Generator yielding answer text deltas from an SSE endpoint.
 
-    Tool-call events are appended to *tool_sink* (a caller-owned list) so the
-    UI can display them after streaming finishes.
+    Tool calls are appended to sink["tools"], and an approval request is
+    stored in sink["approval"], so the UI can show them after streaming.
     """
-    resp = requests.post(
-        f"{API_BASE}/chat/stream",
-        json={"session_id": session_id, "message": message},
-        stream=True,
-        timeout=REQUEST_TIMEOUT,
-    )
+    resp = requests.post(f"{API_BASE}{path}", json=payload, stream=True, timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     for line in resp.iter_lines(decode_unicode=True):
         if not line or not line.startswith("data:"):
@@ -82,7 +94,10 @@ def api_chat_stream(session_id: str, message: str, tool_sink: list[dict]):
         if etype == "token":
             yield payload.get("text", "")
         elif etype == "tool":
-            tool_sink.append({"name": payload.get("name"), "args": payload.get("args", {})})
+            sink["tools"].append({"name": payload.get("name"), "args": payload.get("args", {})})
+        elif etype == "approval_required":
+            sink["approval"] = {k: payload[k] for k in ("id", "name", "args")}
+            return
         elif etype == "done":
             return
 
@@ -95,6 +110,8 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 if "session_id" not in st.session_state:
     st.session_state.session_id = "web-user"
+if "pending" not in st.session_state:
+    st.session_state.pending = None
 
 
 def _load_history_into_view(session_id: str) -> None:
@@ -109,6 +126,15 @@ def _load_history_into_view(session_id: str) -> None:
         elif role == "assistant" and content:
             view.append({"role": "assistant", "content": content})
     st.session_state.messages = view
+    st.session_state.pending = api_get_pending(session_id)
+
+
+def _show_tool_calls(tool_calls: list[dict]) -> None:
+    if tool_calls:
+        with st.expander("Tool calls"):
+            for tc in tool_calls:
+                fn = tc.get("function", tc)
+                st.code(f"{fn.get('name')}({fn.get('arguments', {})})")
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +160,7 @@ with st.sidebar:
             try:
                 api_clear_history(st.session_state.session_id)
                 st.session_state.messages = []
+                st.session_state.pending = None
                 st.success("Chat cleared")
             except requests.RequestException as exc:
                 st.error(f"Failed: {exc}")
@@ -142,6 +169,7 @@ with st.sidebar:
         try:
             api_delete_session(st.session_state.session_id)
             st.session_state.messages = []
+            st.session_state.pending = None
             st.success("Session deleted")
         except requests.RequestException as exc:
             st.error(f"Failed: {exc}")
@@ -187,50 +215,72 @@ with st.sidebar:
 # Main chat area
 # ---------------------------------------------------------------------------
 
+def respond(stream_path: str, payload: dict, plain_call: Callable[[], dict]) -> None:
+    """Render one assistant response (streamed or not), then redraw the page."""
+    with st.chat_message("assistant"):
+        try:
+            if stream_mode:
+                sink: dict[str, Any] = {"tools": [], "approval": None}
+                reply = st.write_stream(stream_events(stream_path, payload, sink))
+                tool_calls = [
+                    {"function": {"name": t["name"], "arguments": t["args"]}}
+                    for t in sink["tools"]
+                ]
+                pending = sink["approval"]
+            else:
+                result = plain_call()
+                reply = result.get("reply", "")
+                tool_calls = result.get("tool_calls", [])
+                pending = result.get("pending_approval")
+                st.markdown(reply)
+            _show_tool_calls(tool_calls)
+        except requests.RequestException as exc:
+            st.error(f"Request failed: {exc}")
+            return
+
+    reply = reply if isinstance(reply, str) else ""
+    if reply or tool_calls:
+        st.session_state.messages.append(
+            {"role": "assistant", "content": reply, "tool_calls": tool_calls}
+        )
+    st.session_state.pending = pending
+    st.rerun()  # redraw the sidebar and the approval panel
+
+
 st.title("Agent Lab")
 st.caption(f"Model: qwen3:8b via Ollama  |  Session: {st.session_state.session_id}")
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
-        if msg.get("tool_calls"):
-            with st.expander("Tool calls"):
-                for tc in msg["tool_calls"]:
-                    fn = tc.get("function", tc)
-                    st.code(f"{fn.get('name')}({fn.get('arguments', {})})")
+        _show_tool_calls(msg.get("tool_calls") or [])
+
+session_id = st.session_state.session_id
+pending = st.session_state.pending
+if pending:
+    with st.chat_message("assistant"):
+        st.warning(f"I want to run **{pending['name']}**. Do you allow it?")
+        st.json(pending["args"])
+        col1, col2 = st.columns(2)
+        approve = col1.button("Approve", type="primary", use_container_width=True)
+        reject = col2.button("Reject", use_container_width=True)
+    if approve or reject:
+        st.session_state.pending = None
+        respond(
+            f"/sessions/{session_id}/approval/stream",
+            {"approval_id": pending["id"], "approved": approve},
+            lambda: api_resolve(session_id, pending["id"], approve),
+        )
 
 prompt = st.chat_input("Ask something...")
 if prompt:
+    # Sending a new message declines any pending tool call on the server.
+    st.session_state.pending = None
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
-
-    with st.chat_message("assistant"):
-        try:
-            if stream_mode:
-                tool_sink: list[dict] = []
-                reply = st.write_stream(
-                    api_chat_stream(st.session_state.session_id, prompt, tool_sink)
-                )
-                tool_calls = [
-                    {"function": {"name": t["name"], "arguments": t["args"]}}
-                    for t in tool_sink
-                ]
-            else:
-                result = api_chat(st.session_state.session_id, prompt)
-                reply = result.get("reply", "")
-                tool_calls = result.get("tool_calls", [])
-                st.markdown(reply)
-
-            if tool_calls:
-                with st.expander("Tool calls"):
-                    for tc in tool_calls:
-                        fn = tc.get("function", tc)
-                        st.code(f"{fn.get('name')}({fn.get('arguments', {})})")
-            st.session_state.messages.append(
-                {"role": "assistant", "content": reply, "tool_calls": tool_calls}
-            )
-        except requests.RequestException as exc:
-            st.error(f"Request failed: {exc}")
-        else:
-            st.rerun()  # redraw the sidebar so newly remembered facts show up
+    respond(
+        "/chat/stream",
+        {"session_id": session_id, "message": prompt},
+        lambda: api_chat(session_id, prompt),
+    )

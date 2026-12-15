@@ -108,6 +108,14 @@ def _chat_loop(bot: Agent) -> None:
                 continue
 
         reply = bot.chat(user_input, verbose=True)
+        while bot.pending:
+            pending = bot.pending
+            print(f"\n  The agent wants to run {pending['name']} with {pending['args']}")
+            try:
+                answer = input("  Allow it? [y/N] > ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                answer = "n"
+            reply = bot.resolve(pending["id"], approved=answer in ("y", "yes"), verbose=True)
         print(f"\nAssistant > {reply}")
 
 
