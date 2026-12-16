@@ -4,6 +4,10 @@ Servers are listed in mcp_servers.json, in the same shape Cursor uses, plus
 optional keys:
   - "include_tools": allow-list of tool names to load
   - "approve_tools": tool names (or "all") that need user approval to run
+  - "sensitive_tools": tool names that change state (approval tools count too);
+    they need approval once untrusted content has been read
+  - "trusted_tools": tool names whose results are not treated as untrusted
+    (by default every MCP tool's output is untrusted)
   - "tool_notes": extra text appended to a tool's description
   - "cwd": working directory, relative to the project root
 
@@ -113,6 +117,8 @@ class MCPBridge:
 
         include = spec.get("include_tools")
         approve = spec.get("approve_tools", [])
+        sensitive = spec.get("sensitive_tools", [])
+        trusted = spec.get("trusted_tools", [])
         notes = spec.get("tool_notes", {})
         listed = self._portal.call(client.list_tools).tools
         names = []
@@ -122,12 +128,15 @@ class MCPBridge:
             description = tool.description or tool.name
             if tool.name in notes:
                 description = f"{description}\n{notes[tool.name]}"
+            needs_approval = approve == "all" or tool.name in approve
             self.tools.append(ToolDef(
                 name=f"{server}_{tool.name}",
                 description=description,
                 schema=tool.input_schema,
                 func=partial(self._call, client, tool.name),
-                requires_approval=approve == "all" or tool.name in approve,
+                requires_approval=needs_approval,
+                untrusted_output=tool.name not in trusted,
+                sensitive=needs_approval or tool.name in sensitive,
             ))
             names.append(tool.name)
         self.servers[server] = names

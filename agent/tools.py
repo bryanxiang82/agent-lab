@@ -44,6 +44,11 @@ class ToolDef:
     schema: dict | None = None
     # The agent pauses and asks the user before running this tool.
     requires_approval: bool = False
+    # Results may contain text from outside the conversation (documents,
+    # files, other systems), which could carry prompt-injection attempts.
+    untrusted_output: bool = False
+    # Changes saved state; needs approval once untrusted content was read.
+    sensitive: bool = False
 
     def to_ollama_schema(self) -> dict:
         """Convert to the Ollama / OpenAI function-calling tool schema."""
@@ -118,7 +123,12 @@ class ToolRegistry:
 _DEFAULT_REGISTRY = ToolRegistry()
 
 
-def tool(description: str, param_descriptions: dict[str, str] | None = None):
+def tool(
+    description: str,
+    param_descriptions: dict[str, str] | None = None,
+    untrusted_output: bool = False,
+    sensitive: bool = False,
+):
     """Decorator that registers a function as a tool in the default registry.
 
     Usage::
@@ -144,7 +154,14 @@ def tool(description: str, param_descriptions: dict[str, str] | None = None):
                     required=p.default is inspect.Parameter.empty,
                 )
             )
-        td = ToolDef(name=func.__name__, description=description, params=params, func=func)
+        td = ToolDef(
+            name=func.__name__,
+            description=description,
+            params=params,
+            func=func,
+            untrusted_output=untrusted_output,
+            sensitive=sensitive,
+        )
         _DEFAULT_REGISTRY.register(td)
         return func
 

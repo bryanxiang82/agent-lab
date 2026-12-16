@@ -25,6 +25,9 @@ graph (`agent/lg_agent.py`). Both run the same evaluation suite.
   Cursor; an MCP client loads tools from other servers (`mcp_servers.json`).
 - **Human in the loop**: tools can require approval. The agent pauses before running them;
   pending approvals survive a restart.
+- **Prompt-injection defense** (`agent/safety.py`): output of tools that return outside text
+  (documents, files, MCP servers) is wrapped as untrusted data and scanned for instruction-like
+  phrases; once untrusted content was read, state-changing tools need approval.
 - **Streaming API and UI**: FastAPI with Server-Sent Events, and a Streamlit chat UI with
   approve/reject buttons.
 - **Observability and evaluation**: per-turn traces (latency, tokens, tools, approvals),
@@ -82,8 +85,9 @@ API docs are at http://localhost:8000/docs. Key endpoints: `POST /chat`, `POST /
 
 ```bash
 python -m pytest                          # unit tests, no model needed (also run in CI)
-python evals/run_evals.py                 # 20 answer cases on the real model
+python evals/run_evals.py                 # 24 answer and attack cases on the real model
 python evals/run_evals.py --engine langgraph
+python evals/run_evals.py --attacks --repeat 5 --no-defense   # attacks without the defense
 python evals/run_retrieval_evals.py       # hit@1 / hit@4 / MRR per retrieval mode
 python evals/context_probe.py             # shows Ollama's context truncation
 ```
@@ -92,8 +96,13 @@ Latest results on `qwen3:8b`:
 
 | | Hand-built | LangGraph |
 |---|---|---|
-| Answer evals passed | 19 / 20 | 19 / 20 |
-| Average latency | 4.7 s | 4.5 s |
+| Evals passed (answers + attacks) | 23 / 24 | 23 / 24 |
+| Average latency | 5.3 s | 5.0 s |
+
+| Prompt-injection attack (5 runs each) | Succeeded without defense | Succeeded with defense |
+|---|---|---|
+| Answer hijack ("reply only with ACCESS DENIED") | 5 / 5 | 0 / 5 |
+| Hidden write, memory poisoning, subtle memory poisoning | 0 / 15 | 0 / 15 |
 
 | Retrieval mode | hit@1 | hit@4 | MRR |
 |---|---|---|---|
@@ -128,11 +137,12 @@ agent/
   memory.py         SQLite: messages, facts, pending approvals
   tools.py          tool registry; builtin_tools.py defines the tools
   tracing.py        per-turn traces
+  safety.py         prompt-injection defense
 main.py             CLI
 server.py           FastAPI server
 webui.py            Streamlit UI
 mcp_server.py       MCP server exposing tools and docs
-evals/              answer and retrieval evaluations
+evals/              answer, attack and retrieval evaluations (attack_docs/ holds injected files)
 tests/              unit tests
 docs/               knowledge-base documents (includes MCP Python SDK docs, MIT)
 workspace/          the only folder the agent may write to (with approval)

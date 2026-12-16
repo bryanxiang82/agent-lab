@@ -52,6 +52,13 @@ def test_approval_policy_and_notes(bridge):
     assert tools["lab_calculate"].description.endswith("\nUse Python syntax.")
 
 
+def test_mcp_output_is_untrusted_by_default_and_approval_tools_are_sensitive(bridge):
+    tools = tools_by_name(bridge)
+    assert all(t.untrusted_output for t in tools.values())
+    assert tools["lab_remember_fact"].sensitive is True
+    assert tools["lab_calculate"].sensitive is False
+
+
 def test_broken_server_is_skipped(bridge):
     assert "broken" not in bridge.servers
 

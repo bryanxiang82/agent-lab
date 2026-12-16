@@ -11,6 +11,7 @@ from .chat_history import ChatHistory
 from .client import DEFAULT_NUM_CTX, OllamaClient
 from .context import ContextBuilder, estimate_tokens
 from .memory import MemoryStore
+from .safety import SAFETY_PROMPT, approval_reason, wrap_untrusted
 from .tools import ToolDef, ToolParam, ToolRegistry, get_default_registry
 from .tracing import Tracer, TurnTrace
 
@@ -66,6 +67,7 @@ def make_remember_fact_tool(memory: MemoryStore, session_id: str) -> ToolDef:
             description="The fact, as a short sentence, e.g. 'User's name is Bryan'",
         )],
         func=remember_fact,
+        sensitive=True,
     )
 
 
@@ -87,10 +89,15 @@ def build_tool_registry(
     return tools
 
 
-def compose_system_prompt(system_prompt: str, memory: MemoryStore | None) -> str:
+def compose_system_prompt(
+    system_prompt: str, memory: MemoryStore | None, injection_defense: bool = True
+) -> str:
+    parts = [system_prompt] if system_prompt else []
     if memory is not None and system_prompt:
-        return f"{system_prompt} {MEMORY_PROMPT}"
-    return system_prompt
+        parts.append(MEMORY_PROMPT)
+    if injection_defense and system_prompt:
+        parts.append(SAFETY_PROMPT)
+    return " ".join(parts)
 
 
 class Agent:
@@ -104,6 +111,10 @@ class Agent:
     Tools marked requires_approval pause the turn instead of running. The
     pending call is exposed as `pending`; call resolve() / resolve_stream()
     with the user's decision to continue the turn.
+
+    With injection_defense (the default), untrusted tool output is wrapped
+    and scanned, and sensitive tools need approval once untrusted content has
+    been read (see agent/safety.py).
     """
 
     def __init__(
@@ -120,8 +131,10 @@ class Agent:
         extra_tools: Iterable[ToolDef] = (),
         tracer: Tracer | None = None,
         session_id: str = "default",
+        injection_defense: bool = True,
     ):
         self.client = OllamaClient(model=model, base_url=base_url, think=think, num_ctx=num_ctx)
+        self.injection_defense = injection_defense
         self.history = ChatHistory()
         self.max_tool_rounds = max_tool_rounds
         self.memory = memory
@@ -135,7 +148,7 @@ class Agent:
         self._pending_id: str | None = None
 
         self.tools = build_tool_registry(tool_registry, extra_tools, memory, session_id)
-        self.system_prompt = compose_system_prompt(system_prompt, memory)
+        self.system_prompt = compose_system_prompt(system_prompt, memory, injection_defense)
         if self.system_prompt:
             self.history.add_system(self.system_prompt)
 
@@ -179,7 +192,12 @@ class Agent:
         if self._pending_id is None:
             return None
         call = self._queue[0]
-        return {"id": self._pending_id, "name": call["name"], "args": call["args"]}
+        return {
+            "id": self._pending_id,
+            "name": call["name"],
+            "args": call["args"],
+            "reason": call.get("reason", ""),
+        }
 
     def pending_state(self) -> dict[str, Any] | None:
         """Everything needed to restore a paused turn, for persistence."""
@@ -306,7 +324,13 @@ class Agent:
             tool_def = self.tools.get(name)
             decision = call.get("decision")
 
-            if tool_def and tool_def.requires_approval and decision is None:
+            reason = None
+            if decision is None:
+                reason = approval_reason(
+                    tool_def, self.history.messages, self.tools, self.injection_defense
+                )
+            if reason:
+                call["reason"] = reason
                 self._pending_id = uuid.uuid4().hex[:12]
                 if trace:
                     trace.record_approval(name, args, "requested")
@@ -383,8 +407,17 @@ class Agent:
         result = self.tools.call(name, args)
         if trace:
             trace.record_tool(name, args, result, time.perf_counter() - started)
-        self.history.add_tool_result(result)
+        self.history.add_tool_result(self._mark_untrusted(trace, name, result))
         return result
+
+    def _mark_untrusted(self, trace: TurnTrace | None, name: str, result: str) -> str:
+        tool_def = self.tools.get(name)
+        if not (self.injection_defense and tool_def and tool_def.untrusted_output):
+            return result
+        wrapped, flags = wrap_untrusted(name, result)
+        if flags and trace:
+            trace.record_injection(name, flags)
+        return wrapped
 
     # ---- tracing ----------------------------------------------------------
 

@@ -92,6 +92,7 @@ def unit_convert(value: float, from_unit: str, to_unit: str) -> str:
     param_descriptions={
         "query": "The search query. Include exact names or terms when known.",
     },
+    untrusted_output=True,
 )
 def search_knowledge_base(query: str) -> str:
     store = get_rag_store()

@@ -96,7 +96,7 @@ def stream_events(path: str, payload: dict, sink: dict[str, Any]):
         elif etype == "tool":
             sink["tools"].append({"name": payload.get("name"), "args": payload.get("args", {})})
         elif etype == "approval_required":
-            sink["approval"] = {k: payload[k] for k in ("id", "name", "args")}
+            sink["approval"] = {k: payload.get(k) for k in ("id", "name", "args", "reason")}
             return
         elif etype == "done":
             return
@@ -263,6 +263,8 @@ pending = st.session_state.pending
 if pending:
     with st.chat_message("assistant"):
         st.warning(f"I want to run **{pending['name']}**. Do you allow it?")
+        if pending.get("reason"):
+            st.caption(pending["reason"])
         st.json(pending["args"])
         col1, col2 = st.columns(2)
         approve = col1.button("Approve", type="primary", use_container_width=True)

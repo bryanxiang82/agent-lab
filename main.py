@@ -130,6 +130,8 @@ def _chat_loop(bot: Agent | LangGraphAgent) -> None:
         while bot.pending:
             pending = bot.pending
             print(f"\n  The agent wants to run {pending['name']} with {pending['args']}")
+            if pending.get("reason"):
+                print(f"  ({pending['reason']})")
             try:
                 answer = input("  Allow it? [y/N] > ").strip().lower()
             except (EOFError, KeyboardInterrupt):

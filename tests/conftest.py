@@ -35,4 +35,20 @@ def registry() -> ToolRegistry:
         func=lambda path: reg.deleted.append(path) or f"deleted {path}",
         requires_approval=True,
     ))
+    reg.page_text = "Weather is sunny."
+    reg.register(ToolDef(
+        name="fetch_page",
+        description="Fetch a web page",
+        params=[ToolParam(name="url")],
+        func=lambda url: reg.page_text,
+        untrusted_output=True,
+    ))
+    reg.notes = []
+    reg.register(ToolDef(
+        name="save_note",
+        description="Save a note",
+        params=[ToolParam(name="text")],
+        func=lambda text: reg.notes.append(text) or "saved",
+        sensitive=True,
+    ))
     return reg

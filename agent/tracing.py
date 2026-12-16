@@ -40,6 +40,7 @@ class TurnTrace:
     summarized: bool = False
     dropped_turns: int = 0
     approvals: list[dict[str, Any]] = field(default_factory=list)
+    injection_flags: list[dict[str, Any]] = field(default_factory=list)
     _start: float = field(default_factory=time.perf_counter, repr=False)
 
     def record_llm(
@@ -63,6 +64,10 @@ class TurnTrace:
     def record_approval(self, name: str, args: dict, decision: str) -> None:
         """decision: requested, approved, rejected, or cancelled."""
         self.approvals.append({"name": name, "args": args, "decision": decision})
+
+    def record_injection(self, tool: str, phrases: list[str]) -> None:
+        """A tool result contained instruction-like text."""
+        self.injection_flags.append({"tool": tool, "phrases": phrases})
 
     def record_context(self, stats: dict[str, Any]) -> None:
         self.context_budget = stats.get("budget")
@@ -122,6 +127,8 @@ class Tracer:
             ctx += f" dropped={trace.dropped_turns}"
         for approval in trace.approvals:
             ctx += f" approval={approval['name']}:{approval['decision']}"
+        for flag in trace.injection_flags:
+            ctx += f" injection_suspected={flag['tool']}"
         logger.info(
             "session=%s llm_calls=%d tools=%s tokens=%d/%d%s latency=%.1fs",
             trace.session_id,

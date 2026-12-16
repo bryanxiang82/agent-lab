@@ -55,6 +55,7 @@ from .chat_history import ChatHistory
 from .client import DEFAULT_NUM_CTX, OllamaClient
 from .context import ContextBuilder, estimate_tokens
 from .memory import MemoryStore
+from .safety import approval_reason, wrap_untrusted
 from .tools import ToolDef, ToolRegistry
 from .tracing import Tracer, TurnTrace
 
@@ -136,9 +137,11 @@ class LangGraphAgent:
         session_id: str = "default",
         checkpointer: BaseCheckpointSaver | None = None,
         llm: Any = None,
+        injection_defense: bool = True,
     ):
         """llm: optional chat model that already has the tools bound (for tests)."""
         self.session_id = session_id
+        self.injection_defense = injection_defense
         self.memory = memory
         self.tracer = tracer
         self.max_tool_rounds = max_tool_rounds
@@ -146,7 +149,7 @@ class LangGraphAgent:
         self._trace: TurnTrace | None = None
 
         self.tools = build_tool_registry(tool_registry, extra_tools, memory, session_id)
-        self.system_prompt = compose_system_prompt(system_prompt, memory)
+        self.system_prompt = compose_system_prompt(system_prompt, memory, injection_defense)
         schemas = self.tools.list_schemas()
         self.llm = llm or ChatOllama(model=model, reasoning=think, num_ctx=num_ctx).bind_tools(schemas)
 
@@ -196,11 +199,14 @@ class LangGraphAgent:
         return "approve" if isinstance(last, AIMessage) and last.tool_calls else END
 
     def _approve_node(self, state: AgentState) -> dict:
+        history = to_dicts(state["messages"])
         decisions: dict[str, str] = {}
         for call in state["messages"][-1].tool_calls:
-            tool_def = self.tools.get(call["name"])
-            if tool_def and tool_def.requires_approval:
-                approved = interrupt({"name": call["name"], "args": call["args"]})
+            reason = approval_reason(
+                self.tools.get(call["name"]), history, self.tools, self.injection_defense
+            )
+            if reason:
+                approved = interrupt({"name": call["name"], "args": call["args"], "reason": reason})
                 decisions[call["id"]] = "approved" if approved else "rejected"
         return {"decisions": decisions}
 
@@ -216,8 +222,17 @@ class LangGraphAgent:
             result = self.tools.call(call["name"], call["args"])
             if self._trace:
                 self._trace.record_tool(call["name"], call["args"], result, time.perf_counter() - started)
-            results.append(ToolMessage(result, tool_call_id=call["id"]))
+            results.append(ToolMessage(self._mark_untrusted(call["name"], result), tool_call_id=call["id"]))
         return {"messages": results}
+
+    def _mark_untrusted(self, name: str, result: str) -> str:
+        tool_def = self.tools.get(name)
+        if not (self.injection_defense and tool_def and tool_def.untrusted_output):
+            return result
+        wrapped, flags = wrap_untrusted(name, result)
+        if flags and self._trace:
+            self._trace.record_injection(name, flags)
+        return wrapped
 
     def _after_tools(self, state: AgentState) -> str:
         return END if _rounds_since_user(state["messages"]) >= self.max_tool_rounds else "model"
@@ -252,7 +267,12 @@ class LangGraphAgent:
         if not state.interrupts:
             return None
         intr = state.interrupts[0]
-        return {"id": intr.id, "name": intr.value["name"], "args": intr.value["args"]}
+        return {
+            "id": intr.id,
+            "name": intr.value["name"],
+            "args": intr.value["args"],
+            "reason": intr.value.get("reason", ""),
+        }
 
     @property
     def history(self) -> ChatHistory:
