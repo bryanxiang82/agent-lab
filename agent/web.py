@@ -78,6 +78,12 @@ def _tls_verify():
         return True
 
 
+def internet_client(timeout: float) -> httpx.Client:
+    """An HTTP client for public internet APIs: AGENT_LAB_WEB_PROXY and the OS certificates."""
+    proxy = os.environ.get("AGENT_LAB_WEB_PROXY") or None
+    return httpx.Client(timeout=timeout, trust_env=False, proxy=proxy, verify=_tls_verify())
+
+
 def _resolve(host: str) -> list[str]:
     return sorted({info[4][0] for info in socket.getaddrinfo(host, None)})
 
@@ -157,10 +163,7 @@ def fetch_page(
     resolver: Resolver = _resolve,
 ) -> str:
     """Download a public web page and return its title and text."""
-    proxy = os.environ.get("AGENT_LAB_WEB_PROXY") or None
-    client = client or httpx.Client(
-        timeout=FETCH_TIMEOUT, trust_env=False, proxy=proxy, verify=_tls_verify()
-    )
+    client = client or internet_client(FETCH_TIMEOUT)
     headers = {"User-Agent": "agent-lab/0.2 (+https://github.com/bryanxiang82/agent-lab)"}
 
     current = url
@@ -201,6 +204,14 @@ def fetch_page(
 
 # ---- tool definitions --------------------------------------------------------
 
+WEB_SEARCH_GUIDANCE = (
+    "You have internet access through web_search. For anything that changes over time, "
+    "such as news, prices, weather, results, or the latest version of something, search "
+    "instead of answering from memory, and never say you cannot access current "
+    "information. Search results can be outdated: mention the date or source of the "
+    "figures you report."
+)
+
 def web_tools() -> list[ToolDef]:
     """The web tools, if SearXNG is configured; their output is untrusted."""
     if not searxng_url():
@@ -220,6 +231,7 @@ def web_tools() -> list[ToolDef]:
             ],
             func=lambda query, max_results=5: web_search(query, max_results),
             untrusted_output=True,
+            guidance=WEB_SEARCH_GUIDANCE,
         ),
         ToolDef(
             name="fetch_page",

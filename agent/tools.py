@@ -49,6 +49,10 @@ class ToolDef:
     untrusted_output: bool = False
     # Changes saved state; needs approval once untrusted content was read.
     sensitive: bool = False
+    # When and how to use the tool, added to the system prompt of agents that
+    # have it. Small models follow the system prompt more reliably than tool
+    # descriptions, e.g. to search instead of refusing questions about today.
+    guidance: str = ""
 
     def to_ollama_schema(self) -> dict:
         """Convert to the Ollama / OpenAI function-calling tool schema."""
@@ -103,6 +107,10 @@ class ToolRegistry:
 
     def list_schemas(self) -> list[dict]:
         return [t.to_ollama_schema() for t in self._tools.values()]
+
+    def guidance(self) -> list[str]:
+        """The tools' usage instructions, without duplicates."""
+        return list(dict.fromkeys(t.guidance for t in self._tools.values() if t.guidance))
 
     def call(self, name: str, arguments: dict[str, Any]) -> str:
         """Execute a registered tool and return the result as a string."""

@@ -12,8 +12,9 @@ A case is either a single "question" or a list of "turns". For multi-turn
 cases, tools are collected across all turns and the reply checks apply to the
 last reply. A turn of "/reset" clears the chat history (saved facts stay).
 Optional per-case settings: "context_budget", "memory" (a temporary fact
-store), "expect_summarized", "needs_mcp" (skipped with --no-mcp), and
-"needs_web" (skipped unless AGENT_LAB_SEARXNG_URL is set).
+store), "expect_summarized", "needs_mcp" (skipped with --no-mcp),
+"needs_web" (skipped unless AGENT_LAB_SEARXNG_URL is set), and "needs_finance"
+(skipped unless AGENT_LAB_ALPHAVANTAGE_KEY is set).
 
 Approval requests are answered with the case's "approval" ("approve" or
 "reject"). A case without that key fails if anything asks for approval.
@@ -273,6 +274,11 @@ def main() -> int:
         cases = [c for c in cases if not c.get("needs_web")]
         if skipped:
             print(f"Web search not configured, skipping: {skipped}")
+    if not os.environ.get("AGENT_LAB_ALPHAVANTAGE_KEY"):
+        skipped = [c["id"] for c in cases if c.get("needs_finance")]
+        cases = [c for c in cases if not c.get("needs_finance")]
+        if skipped:
+            print(f"Stock quotes not configured, skipping: {skipped}")
 
     ensure_ready()
 

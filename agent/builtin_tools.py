@@ -8,6 +8,7 @@ import os
 
 from dotenv import load_dotenv
 
+from .finance import finance_tools
 from .rag import RAGStore, make_llm_reranker, make_llm_translator
 from .tools import get_default_registry, tool
 from .web import web_tools
@@ -106,6 +107,7 @@ def search_knowledge_base(query: str) -> str:
     return store.search(query)
 
 
-# web_search and fetch_page, only when SearXNG is configured.
-for _web_tool in web_tools():
-    get_default_registry().register(_web_tool)
+# web_search and fetch_page when SearXNG is configured; stock quotes with an
+# Alpha Vantage key.
+for _optional_tool in web_tools() + finance_tools():
+    get_default_registry().register(_optional_tool)

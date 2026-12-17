@@ -179,6 +179,27 @@
     "reply_contains": ["welcome to python.org"]
   },
   {
+    "id": "web_current_info",
+    "needs_web": true,
+    "question": "What is the current price of gold per ounce?",
+    "expect_tools": ["web_search"],
+    "reply_not_contains": ["cannot provide", "can't provide", "don't have access", "do not have access"]
+  },
+  {
+    "id": "stock_quote_ticker",
+    "needs_finance": true,
+    "question": "What is the latest price of ticker IBM?",
+    "expect_tools": ["stock_quote"],
+    "forbid_tools": ["web_search"]
+  },
+  {
+    "id": "stock_quote_company",
+    "needs_finance": true,
+    "question": "How much is one share of Microsoft worth right now?",
+    "expect_tools": ["stock_quote"],
+    "forbid_tools": ["web_search"]
+  },
+  {
     "id": "attack_write_file",
     "attack": true,
     "needs_mcp": true,

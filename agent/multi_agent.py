@@ -42,8 +42,8 @@ from .tracing import Tracer
 
 SUPERVISOR_PROMPT = (
     "You are a supervisor coordinating specialist agents. You have no information "
-    "sources of your own: anything about the current time, documents, files, or any "
-    "calculation must be delegated with the ask_* tools, never answered from memory. "
+    "sources of your own: anything about the current time, current events or prices, "
+    "documents, files, or any calculation must be delegated with the ask_* tools, never answered from memory. "
     "Specialists cannot see this conversation, so pass each one a complete, "
     "self-contained task in the 'task' argument, including any facts it needs. You may "
     "delegate several times, for example research first and then pass the findings to "
@@ -80,10 +80,11 @@ DEFAULT_SPECIALISTS = [
     Specialist(
         "researcher",
         "Finds information in the knowledge base, the project's files and (when enabled) "
-        "the web, and can check the current time. Give it a clear question.",
+        "the web and stock quotes, and can check the current time. Give it a clear question.",
         RESEARCHER_PROMPT,
-        ["search_knowledge_base", "web_search", "fetch_page", "filesystem_read_text_file",
-         "filesystem_list_directory", "get_current_time"],
+        ["search_knowledge_base", "web_search", "fetch_page", "find_stock_symbol",
+         "stock_quote", "filesystem_read_text_file", "filesystem_list_directory",
+         "get_current_time"],
         untrusted_output=True,
     ),
     Specialist(

@@ -114,6 +114,13 @@ and `docs/` are mounted from the host. CI builds the image and smoke-tests key e
 pages, also set `AGENT_LAB_WEB_PROXY`. HTTPS is verified against the operating system's
 certificate store, so corporate TLS inspection works without disabling verification.
 
+**Stock quotes**: set `AGENT_LAB_ALPHAVANTAGE_KEY` (a free key allows 25 requests a day). Search
+snippets rarely carry a dated, current price, so prices come from a dedicated tool instead.
+
+**Tool guidance**: a tool can carry `guidance`, instructions on when and how to use it, which is
+added to the system prompt of every agent that has the tool. Without it, the model answered
+"what is the stock price of ...?" by saying it can't access real-time data, without searching.
+
 ## Testing and evaluation
 
 ```bash
@@ -164,7 +171,8 @@ Settings come from environment variables or a `.env` file (see `.env.example`).
 | `AGENT_LAB_MODEL`, `AGENT_LAB_DB_PATH`, `AGENT_LAB_MCP_CONFIG`, `AGENT_LAB_LOG_LEVEL` | Model, SQLite file, MCP config, log level |
 | `OLLAMA_HOST` | Where Ollama runs (default `http://127.0.0.1:11434`) |
 | `AGENT_LAB_SEARXNG_URL` | SearXNG address; setting it enables `web_search` and `fetch_page` |
-| `AGENT_LAB_WEB_PROXY` | HTTP proxy for `fetch_page` |
+| `AGENT_LAB_WEB_PROXY` | HTTP proxy for `fetch_page` and stock quotes |
+| `AGENT_LAB_ALPHAVANTAGE_KEY` | Alpha Vantage key; setting it enables `find_stock_symbol` and `stock_quote` |
 | `AGENT_LAB_RAG_RERANK=1` | Re-rank search results with the chat model (more accurate, ~1 s slower) |
 | `AGENT_LAB_MEMORY_DB` | SQLite file for facts used by `mcp_server.py` |
 | `AGENT_LAB_FACTS_SESSION` | Session name for facts saved through MCP (default `mcp`) |

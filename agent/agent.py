@@ -90,9 +90,14 @@ def build_tool_registry(
 
 
 def compose_system_prompt(
-    system_prompt: str, memory: MemoryStore | None, injection_defense: bool = True
+    system_prompt: str,
+    memory: MemoryStore | None,
+    injection_defense: bool = True,
+    tools: ToolRegistry | None = None,
 ) -> str:
     parts = [system_prompt] if system_prompt else []
+    if tools is not None and system_prompt:
+        parts.extend(tools.guidance())
     if memory is not None and system_prompt:
         parts.append(MEMORY_PROMPT)
     if injection_defense and system_prompt:
@@ -148,7 +153,7 @@ class Agent:
         self._pending_id: str | None = None
 
         self.tools = build_tool_registry(tool_registry, extra_tools, memory, session_id)
-        self.system_prompt = compose_system_prompt(system_prompt, memory, injection_defense)
+        self.system_prompt = compose_system_prompt(system_prompt, memory, injection_defense, self.tools)
         if self.system_prompt:
             self.history.add_system(self.system_prompt)
 

@@ -153,7 +153,7 @@ class LangGraphAgent:
         self._trace: TurnTrace | None = None
 
         self.tools = build_tool_registry(tool_registry, extra_tools, memory, session_id)
-        self.system_prompt = compose_system_prompt(system_prompt, memory, injection_defense)
+        self.system_prompt = compose_system_prompt(system_prompt, memory, injection_defense, self.tools)
         schemas = self.tools.list_schemas()
         self.llm = llm or ChatOllama(model=model, reasoning=think, num_ctx=num_ctx).bind_tools(schemas)
 

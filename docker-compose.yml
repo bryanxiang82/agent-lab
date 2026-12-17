@@ -16,6 +16,8 @@ services:
       AGENT_LAB_CORS_ORIGINS: http://localhost:8501
       AGENT_LAB_RATE_LIMIT_PER_MINUTE: "30"
       AGENT_LAB_SEARXNG_URL: http://searxng:8080
+      AGENT_LAB_ALPHAVANTAGE_KEY: "${AGENT_LAB_ALPHAVANTAGE_KEY:-}"
+      AGENT_LAB_WEB_PROXY: "${AGENT_LAB_WEB_PROXY:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
