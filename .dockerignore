@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+.cursor
+node_modules
+data
+workspace/*
+!workspace/.gitkeep
+**/__pycache__
+.pytest_cache
+.env
+_template_extract
+concurrency
+agent/pytorch.ipynb

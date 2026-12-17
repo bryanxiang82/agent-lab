@@ -19,3 +19,21 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run unit tests
         run: python -m pytest -q
+
+  docker:
+    # Builds the image and checks the API starts, serves /health, and enforces keys.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t agent-lab .
+      - name: Smoke test
+        run: |
+          docker run -d --name api -p 8000:8000 -e AGENT_LAB_API_KEYS=ci:ci-key agent-lab
+          for i in $(seq 1 30); do curl -sf http://localhost:8000/health && break; sleep 2; done
+          curl -sf http://localhost:8000/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/sessions)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-API-Key: ci-key' http://localhost:8000/sessions)" = "200"
+      - name: Container logs
+        if: always()
+        run: docker logs api

@@ -1,0 +1,37 @@
+# Run the API and the web UI in containers; Ollama stays on the host (GPU).
+#
+#   cp .env.example .env      # then set AGENT_LAB_WEBUI_KEY to a long random value
+#   docker compose up --build
+#
+# Ports are bound to 127.0.0.1. To expose them on the network, remove the
+# "127.0.0.1:" prefix, and give every user their own key in AGENT_LAB_API_KEYS.
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      OLLAMA_HOST: http://host.docker.internal:11434
+      AGENT_LAB_API_KEYS: "web:${AGENT_LAB_WEBUI_KEY:?Set AGENT_LAB_WEBUI_KEY in .env}"
+      AGENT_LAB_CORS_ORIGINS: http://localhost:8501
+      AGENT_LAB_RATE_LIMIT_PER_MINUTE: "30"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/app/data
+      - ./workspace:/app/workspace
+      - ./docs:/app/docs:ro
+
+  webui:
+    build: .
+    command: ["python", "-m", "streamlit", "run", "webui.py",
+              "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      AGENT_LAB_API_URL: http://api:8000
+      AGENT_LAB_API_KEY: "${AGENT_LAB_WEBUI_KEY:?Set AGENT_LAB_WEBUI_KEY in .env}"
+    healthcheck:
+      disable: true
+    depends_on:
+      - api

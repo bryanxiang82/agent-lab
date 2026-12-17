@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Callable
 
 import requests
 import streamlit as st
 
-API_BASE = "http://localhost:8000"
+API_BASE = os.environ.get("AGENT_LAB_API_URL", "http://localhost:8000").rstrip("/")
 REQUEST_TIMEOUT = 120
+
+# One HTTP session for all calls; it carries the API key when one is set.
+api = requests.Session()
+if os.environ.get("AGENT_LAB_API_KEY"):
+    api.headers["X-API-Key"] = os.environ["AGENT_LAB_API_KEY"]
 
 st.set_page_config(page_title="Agent Lab", page_icon="robot", layout="centered")
 
@@ -19,7 +25,7 @@ st.set_page_config(page_title="Agent Lab", page_icon="robot", layout="centered")
 # ---------------------------------------------------------------------------
 
 def api_chat(session_id: str, message: str) -> dict:
-    resp = requests.post(
+    resp = api.post(
         f"{API_BASE}/chat",
         json={"session_id": session_id, "message": message},
         timeout=REQUEST_TIMEOUT,
@@ -29,7 +35,7 @@ def api_chat(session_id: str, message: str) -> dict:
 
 
 def api_resolve(session_id: str, approval_id: str, approved: bool) -> dict:
-    resp = requests.post(
+    resp = api.post(
         f"{API_BASE}/sessions/{session_id}/approval",
         json={"approval_id": approval_id, "approved": approved},
         timeout=REQUEST_TIMEOUT,
@@ -39,13 +45,13 @@ def api_resolve(session_id: str, approval_id: str, approved: bool) -> dict:
 
 
 def api_get_pending(session_id: str) -> dict | None:
-    resp = requests.get(f"{API_BASE}/sessions/{session_id}/pending", timeout=REQUEST_TIMEOUT)
+    resp = api.get(f"{API_BASE}/sessions/{session_id}/pending", timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     return resp.json().get("pending_approval")
 
 
 def api_get_history(session_id: str) -> list[dict]:
-    resp = requests.get(f"{API_BASE}/sessions/{session_id}/history", timeout=REQUEST_TIMEOUT)
+    resp = api.get(f"{API_BASE}/sessions/{session_id}/history", timeout=REQUEST_TIMEOUT)
     if resp.status_code == 404:
         return []
     resp.raise_for_status()
@@ -53,27 +59,27 @@ def api_get_history(session_id: str) -> list[dict]:
 
 
 def api_list_sessions() -> list[dict]:
-    resp = requests.get(f"{API_BASE}/sessions", timeout=REQUEST_TIMEOUT)
+    resp = api.get(f"{API_BASE}/sessions", timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     return resp.json()
 
 
 def api_ingest() -> dict:
-    resp = requests.post(f"{API_BASE}/ingest", timeout=REQUEST_TIMEOUT)
+    resp = api.post(f"{API_BASE}/ingest", timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     return resp.json()
 
 
 def api_delete_session(session_id: str) -> None:
-    requests.delete(f"{API_BASE}/sessions/{session_id}", timeout=REQUEST_TIMEOUT)
+    api.delete(f"{API_BASE}/sessions/{session_id}", timeout=REQUEST_TIMEOUT)
 
 
 def api_clear_history(session_id: str) -> None:
-    requests.delete(f"{API_BASE}/sessions/{session_id}/messages", timeout=REQUEST_TIMEOUT)
+    api.delete(f"{API_BASE}/sessions/{session_id}/messages", timeout=REQUEST_TIMEOUT)
 
 
 def api_get_facts(session_id: str) -> list[str]:
-    resp = requests.get(f"{API_BASE}/sessions/{session_id}/facts", timeout=REQUEST_TIMEOUT)
+    resp = api.get(f"{API_BASE}/sessions/{session_id}/facts", timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     return resp.json().get("facts", [])
 
@@ -84,7 +90,7 @@ def stream_events(path: str, payload: dict, sink: dict[str, Any]):
     Tool calls are appended to sink["tools"], and an approval request is
     stored in sink["approval"], so the UI can show them after streaming.
     """
-    resp = requests.post(f"{API_BASE}{path}", json=payload, stream=True, timeout=REQUEST_TIMEOUT)
+    resp = api.post(f"{API_BASE}{path}", json=payload, stream=True, timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     for line in resp.iter_lines(decode_unicode=True):
         if not line or not line.startswith("data:"):

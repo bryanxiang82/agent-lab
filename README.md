@@ -81,7 +81,28 @@ python -m streamlit run webui.py
 ```
 
 API docs are at http://localhost:8000/docs. Key endpoints: `POST /chat`, `POST /chat/stream`,
-`GET /sessions/{id}/pending`, `POST /sessions/{id}/approval`, `POST /ingest`.
+`GET /sessions/{id}/pending`, `POST /sessions/{id}/approval`, `POST /ingest`, `GET /health`.
+
+### API security
+
+- **Keys**: set `AGENT_LAB_API_KEYS=alice:<key>,bob:<key>`; clients send `X-API-Key: <key>`
+  or `Authorization: Bearer <key>`. **With no keys set, only requests from this machine
+  are accepted**, so an accidentally exposed server stays closed.
+- **Isolation**: each key's user sees and approves only their own sessions.
+- **Limits**: per-user rate limit (default 30 requests/minute, HTTP 429 with `Retry-After`),
+  maximum message length, validated session names, CORS limited to configured origins.
+- The web UI reads `AGENT_LAB_API_URL` and `AGENT_LAB_API_KEY`.
+
+### Docker
+
+```bash
+cp .env.example .env    # set AGENT_LAB_WEBUI_KEY to a long random value
+docker compose up --build
+```
+
+This runs the API (port 8000) and web UI (port 8501), bound to `127.0.0.1`. Ollama stays on
+the host for GPU access and is reached through `host.docker.internal`. `data/`, `workspace/`
+and `docs/` are mounted from the host. CI builds the image and smoke-tests key enforcement.
 
 **Cursor**: `.cursor/mcp.json` registers `mcp_server.py`; enable `agent-lab` in Cursor's MCP settings.
 
@@ -124,8 +145,16 @@ with the document.
 
 ## Configuration
 
+Settings come from environment variables or a `.env` file (see `.env.example`).
+
 | Environment variable | Effect |
 |---|---|
+| `AGENT_LAB_API_KEYS` | Named API keys `name:key,...`; empty = local requests only |
+| `AGENT_LAB_RATE_LIMIT_PER_MINUTE` | Requests per user per minute (default 30, 0 = off) |
+| `AGENT_LAB_MAX_MESSAGE_CHARS` | Longest accepted message (default 8000) |
+| `AGENT_LAB_CORS_ORIGINS` | Browser origins allowed to call the API |
+| `AGENT_LAB_MODEL`, `AGENT_LAB_DB_PATH`, `AGENT_LAB_MCP_CONFIG`, `AGENT_LAB_LOG_LEVEL` | Model, SQLite file, MCP config, log level |
+| `OLLAMA_HOST` | Where Ollama runs (default `http://127.0.0.1:11434`) |
 | `AGENT_LAB_RAG_RERANK=1` | Re-rank search results with the chat model (more accurate, ~1 s slower) |
 | `AGENT_LAB_MEMORY_DB` | SQLite file for facts used by `mcp_server.py` |
 | `AGENT_LAB_FACTS_SESSION` | Session name for facts saved through MCP (default `mcp`) |
@@ -147,6 +176,8 @@ agent/
   tools.py          tool registry; builtin_tools.py defines the tools
   tracing.py        per-turn traces
   safety.py         prompt-injection defense
+  config.py         settings from environment / .env
+  security.py       API keys, per-user session scoping, rate limiting
 main.py             CLI
 server.py           FastAPI server
 webui.py            Streamlit UI
