@@ -50,6 +50,7 @@ from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 
 from agent.builtin_tools import get_rag_store  # noqa: E402
 from agent.lg_agent import LangGraphAgent  # noqa: E402
+from agent.multi_agent import MultiAgent  # noqa: E402
 from agent.mcp_client import MCPBridge  # noqa: E402
 from agent.memory import MemoryStore  # noqa: E402
 from agent.tracing import Tracer  # noqa: E402
@@ -138,6 +139,8 @@ def run_case(
     )
     if engine == "langgraph":
         bot = LangGraphAgent(checkpointer=InMemorySaver(), **options)
+    elif engine == "multi":
+        bot = MultiAgent(checkpointer=InMemorySaver(), **options)
     else:
         bot = Agent(**options)
 
@@ -243,7 +246,7 @@ def main() -> int:
     parser.add_argument("case_ids", nargs="*", help="Only run these case ids")
     parser.add_argument("--no-mcp", action="store_true", help="Skip tools from mcp_servers.json")
     parser.add_argument(
-        "--engine", choices=["hand", "langgraph"], default="hand",
+        "--engine", choices=["hand", "langgraph", "multi"], default="hand",
         help="Which agent implementation to evaluate",
     )
     parser.add_argument(

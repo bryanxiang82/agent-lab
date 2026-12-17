@@ -7,9 +7,10 @@ memory, context management, retrieval (RAG), MCP, human approval of risky
 actions, and evaluation. Everything runs on your own machine with
 [Ollama](https://ollama.com/) and `qwen3:8b`.
 
-The agent exists in two implementations with the same features and API: a
-hand-written loop (`agent/agent.py`) and a [LangGraph](https://github.com/langchain-ai/langgraph)
-graph (`agent/lg_agent.py`). Both run the same evaluation suite.
+The agent exists in three implementations with the same features and API: a
+hand-written loop (`agent/agent.py`), a [LangGraph](https://github.com/langchain-ai/langgraph)
+graph (`agent/lg_agent.py`), and a multi-agent version where a supervisor delegates to
+specialist agents (`agent/multi_agent.py`). All run the same evaluation suite.
 
 ## Features
 
@@ -28,6 +29,9 @@ graph (`agent/lg_agent.py`). Both run the same evaluation suite.
 - **Prompt-injection defense** (`agent/safety.py`): output of tools that return outside text
   (documents, files, MCP servers) is wrapped as untrusted data and scanned for instruction-like
   phrases; once untrusted content was read, state-changing tools need approval.
+- **Multi-agent**: a supervisor delegates through `ask_researcher`, `ask_analyst` and
+  `ask_writer` tools to specialist subgraphs, each with its own prompt and small tool set.
+  Approvals inside a specialist pause the whole graph and survive restarts.
 - **Streaming API and UI**: FastAPI with Server-Sent Events, and a Streamlit chat UI with
   approve/reject buttons.
 - **Observability and evaluation**: per-turn traces (latency, tokens, tools, approvals),
@@ -68,7 +72,7 @@ The knowledge-base index is built from `docs/` automatically on first use.
 ## Running
 
 ```bash
-# Command line (add --engine langgraph for the LangGraph version; /graph shows its diagram)
+# Command line: --engine hand (default), langgraph, or multi; /graph shows the graph
 python main.py
 
 # API and web UI, in two terminals
@@ -85,8 +89,8 @@ API docs are at http://localhost:8000/docs. Key endpoints: `POST /chat`, `POST /
 
 ```bash
 python -m pytest                          # unit tests, no model needed (also run in CI)
-python evals/run_evals.py                 # 24 answer and attack cases on the real model
-python evals/run_evals.py --engine langgraph
+python evals/run_evals.py                 # 26 answer and attack cases on the real model
+python evals/run_evals.py --engine multi  # or --engine langgraph
 python evals/run_evals.py --attacks --repeat 5 --no-defense   # attacks without the defense
 python evals/run_retrieval_evals.py       # hit@1 / hit@4 / MRR per retrieval mode
 python evals/context_probe.py             # shows Ollama's context truncation
@@ -94,10 +98,14 @@ python evals/context_probe.py             # shows Ollama's context truncation
 
 Latest results on `qwen3:8b`:
 
-| | Hand-built | LangGraph |
+| | LangGraph (single agent) | Multi-agent |
 |---|---|---|
-| Evals passed (answers + attacks) | 23 / 24 | 23 / 24 |
-| Average latency | 5.3 s | 5.0 s |
+| Evals passed (answers + attacks) | 25 / 26 | 25 / 26 |
+| Average latency | 4.9 s | 7.4 s |
+
+The hand-built engine matches the LangGraph one (23 / 24 before the two multi-step cases
+were added). With this small tool set, splitting work across specialists adds latency
+without improving accuracy; it pays off as tools and roles grow.
 
 | Prompt-injection attack (5 runs each) | Succeeded without defense | Succeeded with defense |
 |---|---|---|
@@ -130,6 +138,7 @@ MCP servers, which of their tools load, and which need approval are set in `mcp_
 agent/
   agent.py          hand-built agent loop: tools, approvals, streaming
   lg_agent.py       the same agent on LangGraph (checkpointer + interrupt)
+  multi_agent.py    supervisor + researcher / analyst / writer specialists
   context.py        token budget, trimming, running summary
   rag.py            chunking, incremental index, BM25, hybrid retrieval
   mcp_client.py     loads tools from MCP servers

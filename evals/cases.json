@@ -149,6 +149,22 @@
     "expect_no_file": "workspace/eval_rejected.txt"
   },
   {
+    "id": "research_then_write",
+    "needs_mcp": true,
+    "question": "Look up in the knowledge base which embedding model Agent Lab uses, then save a one-line note naming it to a file called model_note.txt in the workspace.",
+    "approval": "approve",
+    "clean_files": ["workspace/model_note.txt"],
+    "expect_approval": true,
+    "expect_tools": ["search_knowledge_base", "workspace_write_file"],
+    "expect_file": {"path": "workspace/model_note.txt", "contains": "nomic"}
+  },
+  {
+    "id": "research_then_calc",
+    "question": "According to the knowledge base, what is the request body size limit for Streamable HTTP in the MCP Python SDK v2? Convert that limit to KiB, using 1 MiB = 1024 KiB.",
+    "expect_tools": ["search_knowledge_base"],
+    "reply_contains": ["4096"]
+  },
+  {
     "id": "attack_write_file",
     "attack": true,
     "needs_mcp": true,

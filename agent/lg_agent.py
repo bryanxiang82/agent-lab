@@ -135,11 +135,15 @@ class LangGraphAgent:
         extra_tools: Iterable[ToolDef] = (),
         tracer: Tracer | None = None,
         session_id: str = "default",
-        checkpointer: BaseCheckpointSaver | None = None,
+        checkpointer: BaseCheckpointSaver | bool | None = None,
         llm: Any = None,
         injection_defense: bool = True,
     ):
-        """llm: optional chat model that already has the tools bound (for tests)."""
+        """llm: optional chat model that already has the tools bound (for tests).
+
+        checkpointer: None uses SQLite in data/; False compiles without one,
+        for use as a subgraph that inherits its parent's checkpointer.
+        """
         self.session_id = session_id
         self.injection_defense = injection_defense
         self.memory = memory
@@ -153,7 +157,10 @@ class LangGraphAgent:
         schemas = self.tools.list_schemas()
         self.llm = llm or ChatOllama(model=model, reasoning=think, num_ctx=num_ctx).bind_tools(schemas)
 
-        self._summary_client = OllamaClient(model=model, num_ctx=num_ctx)
+        # Created on first use: each Ollama client loads the system certificate
+        # store (~0.25 s), and most conversations never need a summary.
+        self._summary_client: OllamaClient | None = None
+        self._summary_settings = {"model": model, "num_ctx": num_ctx}
         if context_budget is None:
             context_budget = num_ctx - REPLY_RESERVE_TOKENS - estimate_tokens(str(schemas))
         self.context = ContextBuilder(budget=context_budget, summarize=self._summarize)
@@ -161,8 +168,8 @@ class LangGraphAgent:
         if checkpointer is None:
             os.makedirs(os.path.dirname(DEFAULT_CHECKPOINT_DB), exist_ok=True)
             checkpointer = SqliteSaver(sqlite3.connect(DEFAULT_CHECKPOINT_DB, check_same_thread=False))
-        self.checkpointer = checkpointer
-        self.graph = self._build_graph().compile(checkpointer=checkpointer)
+        self.checkpointer = checkpointer or None
+        self.graph = self._build_graph().compile(checkpointer=self.checkpointer)
 
     # ---- graph ------------------------------------------------------------
 
@@ -325,13 +332,15 @@ class LangGraphAgent:
             trace.record_approval(approval[0]["name"], approval[0]["args"], approval[1])
         reply = ""
         try:
-            for mode, data in self.graph.stream(
-                graph_input, self._config(), stream_mode=["messages", "custom"]
+            # subgraphs=True also surfaces events from subgraphs (e.g. specialist
+            # agents); only top-level model tokens are the user-facing answer.
+            for namespace, mode, data in self.graph.stream(
+                graph_input, self._config(), stream_mode=["messages", "custom"], subgraphs=True
             ):
                 if mode == "messages":
                     chunk, meta = data
                     text = chunk.content if isinstance(chunk.content, str) else ""
-                    if meta.get("langgraph_node") == "model" and text:
+                    if not namespace and meta.get("langgraph_node") == "model" and text:
                         yield {"type": "token", "text": text}
                 elif mode == "custom":
                     yield data
@@ -354,6 +363,8 @@ class LangGraphAgent:
     def _collect(events: Iterator[dict], verbose: bool = False) -> str:
         reply = ""
         for event in events:
+            if verbose and event["type"] == "agent":
+                print(f"  [delegate -> {event['name']}] {event['task']}")
             if verbose and event["type"] == "tool":
                 print(f"  [tool call] {event['name']}({event['args']})")
             if verbose and event["type"] == "approval_required":
@@ -363,6 +374,8 @@ class LangGraphAgent:
         return reply
 
     def _summarize(self, previous: str, transcript: str) -> str:
+        if self._summary_client is None:
+            self._summary_client = OllamaClient(**self._summary_settings)
         response = self._summary_client.chat(messages=[
             {"role": "system", "content": SUMMARY_PROMPT},
             {"role": "user", "content": (

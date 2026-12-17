@@ -11,6 +11,7 @@ import agent.builtin_tools  # noqa: F401  — registers tools on import
 from agent import Agent
 from agent.builtin_tools import get_rag_store
 from agent.lg_agent import LangGraphAgent
+from agent.multi_agent import MultiAgent
 from agent.mcp_client import MCPBridge
 from agent.memory import MemoryStore
 from agent.tracing import Tracer
@@ -31,8 +32,9 @@ def main() -> None:
     _ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description="Agent Lab CLI")
     parser.add_argument(
-        "--engine", choices=["hand", "langgraph"], default="hand",
-        help="hand: the hand-written agent loop; langgraph: the same agent built on LangGraph",
+        "--engine", choices=["hand", "langgraph", "multi"], default="hand",
+        help="hand: hand-written agent loop; langgraph: the same agent on LangGraph; "
+        "multi: a supervisor delegating to specialist agents",
     )
     args = parser.parse_args()
 
@@ -44,7 +46,7 @@ def main() -> None:
     print("  Commands:  /reset  /history  /facts  /tools  /graph  /ingest  /rag_status  /quit")
     print("=" * 60)
 
-    engine = LangGraphAgent if args.engine == "langgraph" else Agent
+    engine = {"hand": Agent, "langgraph": LangGraphAgent, "multi": MultiAgent}[args.engine]
     with MCPBridge() as mcp_bridge:
         bot = engine(
             model="qwen3:8b",
@@ -95,10 +97,12 @@ def _chat_loop(bot: Agent | LangGraphAgent) -> None:
                     print("  (no facts saved yet)")
                 continue
             elif cmd == "/graph":
-                if isinstance(bot, LangGraphAgent):
+                if isinstance(bot, MultiAgent):
+                    print(bot.describe())
+                elif isinstance(bot, LangGraphAgent):
                     print(bot.mermaid())
                 else:
-                    print("  /graph is available with --engine langgraph")
+                    print("  /graph is available with --engine langgraph or multi")
                 continue
             elif cmd == "/tools":
                 for schema in bot.tools.list_schemas():
