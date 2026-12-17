@@ -27,6 +27,10 @@ uvicorn>=0.34.0
 streamlit>=1.40.0
 requests>=2.32.0
 
+# Web tools: verify HTTPS with the OS certificate store (corporate proxies)
+truststore>=0.10
+python-dotenv>=1.0
+
 # MCP (Model Context Protocol) server and client
 mcp>=2.3,<3
 

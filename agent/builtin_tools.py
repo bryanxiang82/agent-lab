@@ -6,8 +6,15 @@ import datetime
 import math
 import os
 
+from dotenv import load_dotenv
+
 from .rag import RAGStore, make_llm_reranker, make_llm_translator
-from .tools import tool
+from .tools import get_default_registry, tool
+from .web import web_tools
+
+# Tool settings (AGENT_LAB_SEARXNG_URL, AGENT_LAB_WEB_PROXY, ...) may live in .env;
+# real environment variables take precedence.
+load_dotenv(override=False)
 
 _rag_store: RAGStore | None = None
 
@@ -97,3 +104,8 @@ def unit_convert(value: float, from_unit: str, to_unit: str) -> str:
 def search_knowledge_base(query: str) -> str:
     store = get_rag_store()
     return store.search(query)
+
+
+# web_search and fetch_page, only when SearXNG is configured.
+for _web_tool in web_tools():
+    get_default_registry().register(_web_tool)

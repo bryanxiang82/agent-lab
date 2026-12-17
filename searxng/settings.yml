@@ -1,0 +1,23 @@
+# SearXNG settings for Agent Lab's web_search tool.
+# Only overrides are listed; everything else uses SearXNG's defaults.
+# The secret key comes from the SEARXNG_SECRET environment variable.
+use_default_settings: true
+
+general:
+  instance_name: "agent-lab-search"
+
+server:
+  # A private instance used by one agent: the bot limiter would only get in the way.
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 1
+  # The agent reads results as JSON (off by default in SearXNG).
+  formats:
+    - html
+    - json
+
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 10.0

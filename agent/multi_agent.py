@@ -79,11 +79,11 @@ class Specialist:
 DEFAULT_SPECIALISTS = [
     Specialist(
         "researcher",
-        "Finds information in the knowledge base and the project's files, and can check "
-        "the current time. Give it a clear question.",
+        "Finds information in the knowledge base, the project's files and (when enabled) "
+        "the web, and can check the current time. Give it a clear question.",
         RESEARCHER_PROMPT,
-        ["search_knowledge_base", "filesystem_read_text_file", "filesystem_list_directory",
-         "get_current_time"],
+        ["search_knowledge_base", "web_search", "fetch_page", "filesystem_read_text_file",
+         "filesystem_list_directory", "get_current_time"],
         untrusted_output=True,
     ),
     Specialist(

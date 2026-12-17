@@ -29,6 +29,9 @@ specialist agents (`agent/multi_agent.py`). All run the same evaluation suite.
 - **Prompt-injection defense** (`agent/safety.py`): output of tools that return outside text
   (documents, files, MCP servers) is wrapped as untrusted data and scanned for instruction-like
   phrases; once untrusted content was read, state-changing tools need approval.
+- **Web search** (optional): `web_search` through a self-hosted [SearXNG](https://docs.searxng.org/)
+  and `fetch_page` for reading pages. `fetch_page` only connects to public internet addresses
+  (every redirect is checked), so a page cannot steer the agent to internal services.
 - **Multi-agent**: a supervisor delegates through `ask_researcher`, `ask_analyst` and
   `ask_writer` tools to specialist subgraphs, each with its own prompt and small tool set.
   Approvals inside a specialist pause the whole graph and survive restarts.
@@ -106,6 +109,11 @@ and `docs/` are mounted from the host. CI builds the image and smoke-tests key e
 
 **Cursor**: `.cursor/mcp.json` registers `mcp_server.py`; enable `agent-lab` in Cursor's MCP settings.
 
+**Web search**: start SearXNG with `docker compose up -d searxng` (works from WSL too), then set
+`AGENT_LAB_SEARXNG_URL=http://localhost:8888` in `.env`. If your network needs a proxy for web
+pages, also set `AGENT_LAB_WEB_PROXY`. HTTPS is verified against the operating system's
+certificate store, so corporate TLS inspection works without disabling verification.
+
 ## Testing and evaluation
 
 ```bash
@@ -155,6 +163,8 @@ Settings come from environment variables or a `.env` file (see `.env.example`).
 | `AGENT_LAB_CORS_ORIGINS` | Browser origins allowed to call the API |
 | `AGENT_LAB_MODEL`, `AGENT_LAB_DB_PATH`, `AGENT_LAB_MCP_CONFIG`, `AGENT_LAB_LOG_LEVEL` | Model, SQLite file, MCP config, log level |
 | `OLLAMA_HOST` | Where Ollama runs (default `http://127.0.0.1:11434`) |
+| `AGENT_LAB_SEARXNG_URL` | SearXNG address; setting it enables `web_search` and `fetch_page` |
+| `AGENT_LAB_WEB_PROXY` | HTTP proxy for `fetch_page` |
 | `AGENT_LAB_RAG_RERANK=1` | Re-rank search results with the chat model (more accurate, ~1 s slower) |
 | `AGENT_LAB_MEMORY_DB` | SQLite file for facts used by `mcp_server.py` |
 | `AGENT_LAB_FACTS_SESSION` | Session name for facts saved through MCP (default `mcp`) |
@@ -176,6 +186,7 @@ agent/
   tools.py          tool registry; builtin_tools.py defines the tools
   tracing.py        per-turn traces
   safety.py         prompt-injection defense
+  web.py            web_search (SearXNG) and fetch_page with SSRF protection
   config.py         settings from environment / .env
   security.py       API keys, per-user session scoping, rate limiting
 main.py             CLI
@@ -186,4 +197,5 @@ evals/              answer, attack and retrieval evaluations (attack_docs/ holds
 tests/              unit tests
 docs/               knowledge-base documents (includes MCP Python SDK docs, MIT)
 workspace/          the only folder the agent may write to (with approval)
+searxng/            SearXNG settings for the web_search tool
 ```
