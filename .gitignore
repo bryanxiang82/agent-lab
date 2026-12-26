@@ -27,8 +27,10 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# RAG index data
+# RAG index data (and fine-tuning conversations in finetune/data/)
 data/
+# Trained LoRA adapters
+finetune/out/
 
 # Scratch output unrelated to the agent
 _template_extract/

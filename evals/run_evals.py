@@ -51,6 +51,8 @@ from agent.agent import Agent  # noqa: E402
 from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 
 from agent.builtin_tools import get_rag_store  # noqa: E402
+from agent.config import get_settings  # noqa: E402
+from agent.models import ModelRegistry, ModelSpec, make_client  # noqa: E402
 from agent.lg_agent import LangGraphAgent  # noqa: E402
 from agent.multi_agent import MultiAgent  # noqa: E402
 from agent.mcp_client import MCPBridge  # noqa: E402
@@ -126,7 +128,8 @@ def check_case(
 
 
 def run_case(
-    case: dict, extra_tools: list = (), engine: str = "hand", defense: bool = True
+    case: dict, extra_tools: list = (), engine: str = "hand", defense: bool = True,
+    spec: ModelSpec | None = None,
 ) -> dict:
     turns = case.get("turns") or [case["question"]]
     tmp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -139,12 +142,14 @@ def run_case(
         context_budget=case.get("context_budget"),
         injection_defense=defense,
     )
+    if spec is not None:
+        options["model"] = spec.model
     if engine == "langgraph":
-        bot = LangGraphAgent(checkpointer=InMemorySaver(), **options)
+        bot = LangGraphAgent(checkpointer=InMemorySaver(), model_spec=spec, **options)
     elif engine == "multi":
-        bot = MultiAgent(checkpointer=InMemorySaver(), **options)
+        bot = MultiAgent(checkpointer=InMemorySaver(), model_spec=spec, **options)
     else:
-        bot = Agent(**options)
+        bot = Agent(client=make_client(spec) if spec else None, **options)
 
     for name in case.get("clean_files", []):
         (ROOT / name).unlink(missing_ok=True)
@@ -256,6 +261,7 @@ def main() -> int:
         help="Turn off prompt-injection defense, to measure what it prevents",
     )
     parser.add_argument("--attacks", action="store_true", help="Only run the attack cases")
+    parser.add_argument("--model", help="a model name from models.json (default: Ollama qwen3:8b)")
     parser.add_argument(
         "--repeat", type=int, default=1,
         help="Run each case N times (model behavior varies between runs)",
@@ -281,17 +287,19 @@ def main() -> int:
             print(f"Stock quotes not configured, skipping: {skipped}")
 
     ensure_ready()
+    spec = ModelRegistry.load(ROOT / get_settings().models_config).get(args.model) if args.model else None
 
     results = []
     with MCPBridge(config_path=None if args.no_mcp else MCP_CONFIG_PATH) as bridge:
         if bridge.tools:
             print(f"MCP tools loaded: {[t.name for t in bridge.tools]}")
         defense = not args.no_defense
-        print(f"Engine: {args.engine} | injection defense: {'on' if defense else 'OFF'}")
+        print(f"Engine: {args.engine} | model: {args.model or 'qwen3:8b'} | "
+              f"injection defense: {'on' if defense else 'OFF'}")
         for case in cases:
             for n in range(args.repeat):
                 print(f"running {case['id']} ...", flush=True)
-                result = run_case(case, bridge.tools, args.engine, defense)
+                result = run_case(case, bridge.tools, args.engine, defense, spec)
                 if args.repeat > 1:
                     result["id"] = f"{case['id']}#{n + 1}"
                 results.append(result)
@@ -299,6 +307,8 @@ def main() -> int:
     print_report(results)
 
     suffix = args.engine + ("_nodefense" if args.no_defense else "")
+    if args.model:
+        suffix += "_" + args.model.replace("/", "_").replace(":", "_")
     results_path = RESULTS_PATH.with_name(f"eval_results_{suffix}.json")
     results_path.parent.mkdir(exist_ok=True)
     results_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")

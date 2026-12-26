@@ -1,0 +1,15 @@
+{
+ "model": "vllm/qwen3-1.7b",
+ "split": "train",
+ "n": 700,
+ "minutes": 3.67470961411794,
+ "convert": 1.0,
+ "no_tool": 1.0,
+ "percent": 0.575,
+ "shopping": 0.0,
+ "time": 0.69,
+ "overall": 0.6914285714285714,
+ "tool_ok": 0.7,
+ "args_ok": 0.7357142857142858,
+ "answer_ok": 0.9928571428571429
+}

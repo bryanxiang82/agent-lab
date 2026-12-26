@@ -1,0 +1,58 @@
+{
+ "args": {
+  "model": "Qwen/Qwen3-1.7B",
+  "teacher": "C:\\Work\\github\\agent-lab\\finetune\\data\\teacher_train.jsonl",
+  "base_runs": "C:\\Work\\github\\agent-lab\\finetune\\data\\base_train.jsonl",
+  "out": "C:\\Work\\github\\agent-lab\\finetune\\out\\dpo",
+  "r": 16,
+  "beta": 0.1,
+  "lr": 5e-05,
+  "epochs": 2,
+  "accum": 8,
+  "max_len": 2048,
+  "seed": 0
+ },
+ "pairs": 168,
+ "kinds": {
+  "percent": 50,
+  "shopping": 87,
+  "time": 31
+ },
+ "history": [
+  {
+   "step": 10,
+   "loss": 0.23315784774895293,
+   "reward_margin": 2.5741251333020045,
+   "accuracy": 0.8875,
+   "minutes": 3.18231942653656
+  },
+  {
+   "step": 20,
+   "loss": 0.0017221344768699963,
+   "reward_margin": 7.591569811105728,
+   "accuracy": 1.0,
+   "minutes": 5.373486423492432
+  },
+  {
+   "step": 30,
+   "loss": 0.0010873493175594718,
+   "reward_margin": 10.234168216586113,
+   "accuracy": 1.0,
+   "minutes": 7.671639847755432
+  },
+  {
+   "step": 40,
+   "loss": 0.00027208661571620496,
+   "reward_margin": 10.082814282178878,
+   "accuracy": 1.0,
+   "minutes": 9.87178757985433
+  },
+  {
+   "step": 42,
+   "loss": 0.00028287800635951044,
+   "reward_margin": 9.736874639987946,
+   "accuracy": 1.0,
+   "minutes": 10.312544643878937
+  }
+ ]
+}

@@ -9,6 +9,18 @@
       "model": "qwen3-1.7b",
       "base_url": "http://localhost:8100/v1",
       "description": "Qwen3 1.7B (bf16) on vLLM, see serving/"
+    },
+    "vllm/qwen3-1.7b-sft": {
+      "backend": "openai",
+      "model": "sft",
+      "base_url": "http://localhost:8100/v1",
+      "description": "Qwen3 1.7B + LoRA fine-tuned for tool calling (SFT), see finetune/"
+    },
+    "vllm/qwen3-1.7b-dpo": {
+      "backend": "openai",
+      "model": "dpo",
+      "base_url": "http://localhost:8100/v1",
+      "description": "Qwen3 1.7B + LoRA trained with DPO on its own mistakes, see finetune/"
     }
   }
 }

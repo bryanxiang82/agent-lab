@@ -181,6 +181,58 @@ throughput. Same model (Qwen3-1.7B, 16-bit) and GPU, 256-token answers
 - Ollama is built for one person's machine (simple, quantized models, CPU offload); vLLM for
   serving many users from a GPU.
 
+## Fine-tuning for tool calling (SFT and DPO)
+
+`finetune/` fine-tunes Qwen3-1.7B with LoRA to follow agent-lab's tool-use rules, and serves the
+adapters next to the base model from one vLLM instance.
+
+1. **Tasks** (`tasks.py`): generated questions with automatic checks: percentages, shopping
+   arithmetic, unit conversions, the current time, and questions that need no tool. Training and
+   test tasks use different phrasings, so the test measures generalization.
+2. **Teacher data** (`run_tasks.py`): qwen3:8b runs the tasks through the real agent; only
+   conversations that pass the checks are kept (599 of 700): distillation with rejection sampling.
+3. **SFT** (`train_sft.py`): one sample per assistant turn, the prompt rendered exactly as vLLM
+   renders it (Qwen3 chat template, thinking off), loss only on the assistant's tokens. LoRA r=16
+   on all projections: 17M of 1.7B parameters, 32 minutes, 4.6 GB of GPU memory.
+4. **DPO** (`train_dpo.py`): pairs of a chosen and a rejected answer to the same prompt, from the
+   base model's own mistakes; the reference model is the base (adapter disabled).
+5. **Serving**: vLLM with `--enable-lora --lora-modules sft=... dpo=...` serves the base model and
+   both adapters at once; `models.json` routes `vllm/qwen3-1.7b-sft` and `-dpo` to them.
+
+The training scripts use their own environment (`finetune/requirements.txt`) and read the base
+model from `FINETUNE_BASE_MODEL` (a local path or a Hugging Face id; default `Qwen/Qwen3-1.7B`).
+
+```bash
+python finetune/run_tasks.py --model qwen3:8b --split train --n 700 --out finetune/data/teacher_train.jsonl
+python finetune/run_tasks.py --model vllm/qwen3-1.7b --split train --n 700 --workers 16 --out finetune/data/base_train.jsonl
+finetune/.venv/Scripts/python finetune/train_sft.py
+finetune/.venv/Scripts/python finetune/train_dpo.py --balanced --sft-weight 1.0 --epochs 1 --lr 2e-5 --out finetune/out/dpo-balanced
+python finetune/run_tasks.py --model vllm/qwen3-1.7b-sft --split test --n 140 --workers 16
+```
+
+**Results on 140 held-out tasks** (`finetune/results/`):
+
+| Model | Overall | Percent | Shopping | Convert | Time | No tool |
+|---|---|---|---|---|---|---|
+| Qwen3-1.7B base | 74% | 57% | 0% | 100% | 100% | 100% |
+| qwen3:8b teacher (train tasks) | 86% | 56% | 87% | 100% | 100% | 100% |
+| **+ SFT** | **100%** | 100% | 100% | 100% | 100% | 100% |
+| + DPO, first-turn pairs only | 0% | 0% | 0% | 0% | 0% | 0% |
+| **+ DPO, balanced pairs + SFT term** | **99%** | 98% | 100% | 100% | 100% | 100% |
+
+- **The base model's habits**: it did shopping arithmetic in its head (0% calculator use) and
+  passed the calculator expressions it can't parse (`23% of 3928`).
+- **SFT beats its teacher** (100% vs 86%): it learned only from the teacher's verified successes.
+- **DPO is only as good as its pairs.** With chosen = a tool call and rejected = mostly a text
+  answer in every pair, DPO learned "text answers are bad": the model called tools in a loop and
+  never answered, even "What is the capital of Japan?" (training loss reached 0 with a reward
+  margin of 10, the sign of over-optimization). Adding pairs for when *not* to call a tool (no-tool
+  questions, answering after a tool result), an SFT term on the chosen answers, and one gentle
+  epoch gave 99%.
+- **No regressions on the full eval suite** (`evals/run_evals.py --model ...`): base 25/31,
+  SFT 25/31, DPO 27/31. In 24 attack runs no model executed an injected tool call; the remaining
+  failures are the 1.7B model's weak choice of file tools, which the training tasks didn't cover.
+
 ## Testing and evaluation
 
 ```bash
@@ -270,5 +322,6 @@ docs/               knowledge-base documents (includes MCP Python SDK docs, MIT)
 workspace/          the only folder the agent may write to (with approval)
 searxng/            SearXNG settings for the web_search tool
 serving/            vLLM compose file, load test and its results
+finetune/           tool-calling tasks, teacher data, LoRA SFT and DPO training, results
 models.json         model registry
 ```

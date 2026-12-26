@@ -1,0 +1,15 @@
+{
+ "model": "vllm/qwen3-1.7b-dpo",
+ "split": "test",
+ "n": 140,
+ "minutes": 0.6336079239845276,
+ "convert": 1.0,
+ "no_tool": 1.0,
+ "percent": 0.975,
+ "shopping": 1.0,
+ "time": 1.0,
+ "overall": 0.9928571428571429,
+ "tool_ok": 1.0,
+ "args_ok": 0.9928571428571429,
+ "answer_ok": 0.9928571428571429
+}

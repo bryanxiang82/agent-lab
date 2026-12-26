@@ -1,0 +1,6 @@
+# Training environment (separate from the app's): install PyTorch with CUDA first, e.g.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch>=2.6
+transformers>=5.0
+peft>=0.17
+safetensors
