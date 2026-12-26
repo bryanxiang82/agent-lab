@@ -137,8 +137,10 @@ class Agent:
         tracer: Tracer | None = None,
         session_id: str = "default",
         injection_defense: bool = True,
+        client: Any = None,
     ):
-        self.client = OllamaClient(model=model, base_url=base_url, think=think, num_ctx=num_ctx)
+        """client: a chat client to use instead of Ollama (see agent/models.py)."""
+        self.client = client or OllamaClient(model=model, base_url=base_url, think=think, num_ctx=num_ctx)
         self.injection_defense = injection_defense
         self.history = ChatHistory()
         self.max_tool_rounds = max_tool_rounds

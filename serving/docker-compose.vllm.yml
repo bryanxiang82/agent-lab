@@ -1,0 +1,39 @@
+# vLLM serving Qwen3-1.7B with an OpenAI-compatible API on http://localhost:8100/v1.
+# Run from WSL (or any Linux with the NVIDIA Container Toolkit):
+#
+#   docker compose -f serving/docker-compose.vllm.yml up -d
+#   curl http://localhost:8100/v1/models
+#
+# The model is read from $HOME/models/Qwen3-1.7B (download it from
+# https://huggingface.co/Qwen/Qwen3-1.7B); nothing is fetched at startup.
+# agent-lab reaches it as "vllm/qwen3-1.7b" (models.json).
+services:
+  vllm:
+    image: vllm/vllm-openai:latest
+    container_name: agent-lab-vllm
+    ports:
+      - "127.0.0.1:8100:8000"
+    volumes:
+      - ${MODELS_DIR:-${HOME}/models}:/models:ro
+    environment:
+      HF_HUB_OFFLINE: "1"
+    # PyTorch workers share tensors through shared memory.
+    ipc: host
+    command:
+      - --model=/models/Qwen3-1.7B
+      - --served-model-name=qwen3-1.7b
+      - --max-model-len=8192
+      # vLLM reserves this share of GPU memory up front: the weights (3.4 GB)
+      # plus a paged KV cache from the rest. Leaves room for the desktop.
+      - --gpu-memory-utilization=0.75
+      # Let the model call tools; Qwen3 writes tool calls in the Hermes format.
+      - --enable-auto-tool-choice
+      - --tool-call-parser=hermes
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: "no"

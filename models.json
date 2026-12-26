@@ -1,0 +1,14 @@
+{
+  "models": {
+    "qwen3:8b": {
+      "backend": "ollama",
+      "description": "Qwen3 8B (4-bit) on Ollama, the default"
+    },
+    "vllm/qwen3-1.7b": {
+      "backend": "openai",
+      "model": "qwen3-1.7b",
+      "base_url": "http://localhost:8100/v1",
+      "description": "Qwen3 1.7B (bf16) on vLLM, see serving/"
+    }
+  }
+}

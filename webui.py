@@ -24,12 +24,18 @@ st.set_page_config(page_title="Agent Lab", page_icon="robot", layout="centered")
 # API helpers
 # ---------------------------------------------------------------------------
 
-def api_chat(session_id: str, message: str) -> dict:
+def api_chat(session_id: str, message: str, model: str | None) -> dict:
     resp = api.post(
         f"{API_BASE}/chat",
-        json={"session_id": session_id, "message": message},
+        json={"session_id": session_id, "message": message, "model": model},
         timeout=REQUEST_TIMEOUT,
     )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def api_models() -> dict:
+    resp = api.get(f"{API_BASE}/models", timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     return resp.json()
 
@@ -191,6 +197,15 @@ with st.sidebar:
             st.error(f"Ingest failed: {exc}")
 
     st.divider()
+    try:
+        models = api_models()
+        names = [m["name"] for m in models["models"]]
+        labels = {m["name"]: m["name"] + ("" if m["reachable"] else "  (offline)") for m in models["models"]}
+        model = st.selectbox("Model", names, index=names.index(models["default"]),
+                             format_func=labels.get,
+                             help="Switching keeps the conversation; the next reply comes from the new model.")
+    except requests.RequestException:
+        model = None
     stream_mode = st.toggle("Stream responses", value=True)
 
     st.divider()
@@ -257,7 +272,7 @@ def respond(stream_path: str, payload: dict, plain_call: Callable[[], dict]) -> 
 
 
 st.title("Agent Lab")
-st.caption(f"Model: qwen3:8b via Ollama  |  Session: {st.session_state.session_id}")
+st.caption(f"Model: {model or 'default'}  |  Session: {st.session_state.session_id}")
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
@@ -292,6 +307,6 @@ if prompt:
         st.markdown(prompt)
     respond(
         "/chat/stream",
-        {"session_id": session_id, "message": prompt},
-        lambda: api_chat(session_id, prompt),
+        {"session_id": session_id, "message": prompt, "model": model},
+        lambda: api_chat(session_id, prompt, model),
     )

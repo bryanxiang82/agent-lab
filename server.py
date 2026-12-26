@@ -28,6 +28,7 @@ from agent.agent import ApprovalError
 from agent.builtin_tools import get_rag_store
 from agent.config import Settings, get_settings
 from agent.mcp_client import MCPBridge
+from agent.models import ModelRegistry, is_reachable
 from agent.security import Authenticator, RateLimiter, scoped, unscoped
 from agent.session import SessionManager
 from agent.tools import get_default_registry
@@ -45,9 +46,11 @@ SessionId = Annotated[str, Path(pattern=SESSION_ID_PATTERN)]
 class ChatRequest(BaseModel):
     session_id: str = Field(..., pattern=SESSION_ID_PATTERN, description="Session identifier")
     message: str = Field(..., min_length=1, description="User message")
+    model: str | None = Field(None, max_length=100, description="A name from GET /models; default if omitted")
 
 class ChatResponse(BaseModel):
     session_id: str
+    model: str | None = None
     reply: str
     tool_calls: list[dict] = []
     pending_approval: dict | None = Field(
@@ -92,7 +95,8 @@ def create_app(
         if state.session_mgr is None:
             state.bridge = state.bridge or MCPBridge(settings.mcp_config).start()
             state.session_mgr = SessionManager(
-                model=settings.model, db_path=settings.db_path, extra_tools=state.bridge.tools
+                model=settings.model, db_path=settings.db_path, extra_tools=state.bridge.tools,
+                registry=ModelRegistry.load(settings.models_config),
             )
         if not settings.principals:
             logger.warning("No AGENT_LAB_API_KEYS set: only local requests are accepted.")
@@ -138,6 +142,18 @@ def create_app(
         if len(message) > settings.max_message_chars:
             raise HTTPException(413, f"Message longer than {settings.max_message_chars} characters.")
 
+    def allowed_models() -> list[str]:
+        names = sessions().registry.names()
+        return names if sessions().model in names else [sessions().model, *names]
+
+    def check_model(model: str | None) -> None:
+        # Only registered models: otherwise any model installed in Ollama could be run.
+        if model is not None and model not in allowed_models():
+            raise HTTPException(400, f"Unknown model {model!r}; see GET /models.")
+
+    def switch_error(exc: ValueError) -> HTTPException:
+        return HTTPException(409, str(exc))
+
     def sse(events):
         return StreamingResponse(
             (f"data: {json.dumps(ev, ensure_ascii=False)}\n\n" for ev in events),
@@ -162,8 +178,13 @@ def create_app(
     def chat(req: ChatRequest, user: LimitedUser):
         """Send a message and get an agent response."""
         check_length(req.message)
-        result = sessions().chat(scoped(user, req.session_id), req.message)
-        return ChatResponse(session_id=req.session_id, **result)
+        check_model(req.model)
+        sid = scoped(user, req.session_id)
+        try:
+            result = sessions().chat(sid, req.message, model=req.model)
+        except ValueError as exc:
+            raise switch_error(exc)
+        return ChatResponse(session_id=req.session_id, model=sessions().model_of(sid), **result)
 
     @app.post("/chat/stream")
     def chat_stream(req: ChatRequest, user: LimitedUser):
@@ -172,7 +193,26 @@ def create_app(
         If a tool needs approval, the stream ends with an approval_required event.
         """
         check_length(req.message)
-        return sse(sessions().chat_stream(scoped(user, req.session_id), req.message))
+        check_model(req.model)
+        sid = scoped(user, req.session_id)
+        try:
+            # Pick the model now, so a refused switch is an error status, not a broken stream.
+            sessions().use_model(sid, req.model)
+        except ValueError as exc:
+            raise switch_error(exc)
+        return sse(sessions().chat_stream(sid, req.message, model=req.model))
+
+    # ---- models ------------------------------------------------------------
+
+    @app.get("/models")
+    def list_models(user: User):
+        """The models you can pass as "model", and whether their servers answer."""
+        registry = sessions().registry
+        return {
+            "default": sessions().model,
+            "models": [{**registry.get(name).public(), "reachable": is_reachable(registry.get(name))}
+                       for name in allowed_models()],
+        }
 
     # ---- approvals ---------------------------------------------------------
 

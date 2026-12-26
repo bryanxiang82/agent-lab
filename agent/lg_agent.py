@@ -52,9 +52,10 @@ from .agent import (
     compose_system_prompt,
 )
 from .chat_history import ChatHistory
-from .client import DEFAULT_NUM_CTX, OllamaClient
+from .client import DEFAULT_NUM_CTX
 from .context import ContextBuilder, estimate_tokens
 from .memory import MemoryStore
+from .models import ModelSpec, make_chat_model, make_client
 from .safety import approval_reason, wrap_untrusted
 from .tools import ToolDef, ToolRegistry
 from .tracing import Tracer, TurnTrace
@@ -138,8 +139,10 @@ class LangGraphAgent:
         checkpointer: BaseCheckpointSaver | bool | None = None,
         llm: Any = None,
         injection_defense: bool = True,
+        model_spec: ModelSpec | None = None,
     ):
         """llm: optional chat model that already has the tools bound (for tests).
+        model_spec: a registered model (agent/models.py) to use instead of Ollama.
 
         checkpointer: None uses SQLite in data/; False compiles without one,
         for use as a subgraph that inherits its parent's checkpointer.
@@ -155,12 +158,16 @@ class LangGraphAgent:
         self.tools = build_tool_registry(tool_registry, extra_tools, memory, session_id)
         self.system_prompt = compose_system_prompt(system_prompt, memory, injection_defense, self.tools)
         schemas = self.tools.list_schemas()
-        self.llm = llm or ChatOllama(model=model, reasoning=think, num_ctx=num_ctx).bind_tools(schemas)
+        if llm is None:
+            chat_model = (make_chat_model(model_spec, think) if model_spec
+                          else ChatOllama(model=model, reasoning=think, num_ctx=num_ctx))
+            llm = chat_model.bind_tools(schemas)
+        self.llm = llm
 
         # Created on first use: each Ollama client loads the system certificate
         # store (~0.25 s), and most conversations never need a summary.
-        self._summary_client: OllamaClient | None = None
-        self._summary_settings = {"model": model, "num_ctx": num_ctx}
+        self._summary_client: Any = None
+        self._summary_spec = model_spec or ModelSpec(name=model, num_ctx=num_ctx)
         if context_budget is None:
             context_budget = num_ctx - REPLY_RESERVE_TOKENS - estimate_tokens(str(schemas))
         self.context = ContextBuilder(budget=context_budget, summarize=self._summarize)
@@ -375,7 +382,7 @@ class LangGraphAgent:
 
     def _summarize(self, previous: str, transcript: str) -> str:
         if self._summary_client is None:
-            self._summary_client = OllamaClient(**self._summary_settings)
+            self._summary_client = make_client(self._summary_spec)
         response = self._summary_client.chat(messages=[
             {"role": "system", "content": SUMMARY_PROMPT},
             {"role": "user", "content": (

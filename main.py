@@ -10,7 +10,9 @@ import sys
 import agent.builtin_tools  # noqa: F401  — registers tools on import
 from agent import Agent
 from agent.builtin_tools import get_rag_store
+from agent.config import get_settings
 from agent.lg_agent import LangGraphAgent
+from agent.models import ModelRegistry, make_client
 from agent.multi_agent import MultiAgent
 from agent.mcp_client import MCPBridge
 from agent.memory import MemoryStore
@@ -36,24 +38,31 @@ def main() -> None:
         help="hand: hand-written agent loop; langgraph: the same agent on LangGraph; "
         "multi: a supervisor delegating to specialist agents",
     )
+    parser.add_argument(
+        "--model", default=get_settings().model,
+        help="a model name from models.json (default: AGENT_LAB_MODEL or qwen3:8b)",
+    )
     args = parser.parse_args()
+    spec = ModelRegistry.load(get_settings().models_config).get(args.model)
 
     logging.basicConfig(level=logging.INFO, format="  [trace] %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     print("=" * 60)
     print("  Agent Lab  —  LLM Agent with Tool Calling")
-    print(f"  Model: qwen3:8b via Ollama  |  Engine: {args.engine}")
+    print(f"  Model: {spec.name} ({spec.backend})  |  Engine: {args.engine}")
     print("  Commands:  /reset  /history  /facts  /tools  /graph  /ingest  /rag_status  /quit")
     print("=" * 60)
 
     engine = {"hand": Agent, "langgraph": LangGraphAgent, "multi": MultiAgent}[args.engine]
+    model_args = ({"client": make_client(spec)} if args.engine == "hand" else {"model_spec": spec})
     with MCPBridge() as mcp_bridge:
         bot = engine(
-            model="qwen3:8b",
+            model=spec.model,
             memory=MemoryStore(),
             extra_tools=mcp_bridge.tools,
             tracer=Tracer(),
             session_id="cli",
+            **model_args,
         )
         _chat_loop(bot)
 

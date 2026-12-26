@@ -9,6 +9,7 @@ import agent.builtin_tools  # noqa: F401 — registers tools on import
 
 from .agent import Agent
 from .memory import MemoryStore
+from .models import ModelRegistry, make_client
 from .tools import ToolDef
 from .tracing import Tracer
 
@@ -43,19 +44,33 @@ class SessionManager:
         db_path: str | None = None,
         tracer: Tracer | None = None,
         extra_tools: Iterable[ToolDef] = (),
+        registry: ModelRegistry | None = None,
     ):
+        """model: the default model name; registry: how to reach each model."""
         self.model = model
+        self.registry = registry or ModelRegistry()
         self.memory = MemoryStore(db_path) if db_path else MemoryStore()
         self.tracer = tracer or Tracer()
         self.extra_tools = list(extra_tools)
         self._agents: dict[str, Agent] = {}
+        self._agent_models: dict[str, str] = {}
 
-    def _get_or_create_agent(self, session_id: str) -> Agent:
-        if session_id in self._agents:
+    def _get_or_create_agent(self, session_id: str, model: str | None = None) -> Agent:
+        """The session's agent. A different model than before gets a new agent;
+        the conversation carries over from the database."""
+        current = self._agent_models.get(session_id)
+        model = model or current or self.model
+        if session_id in self._agents and model == current:
             return self._agents[session_id]
+        if session_id in self._agents and self._agents[session_id].pending:
+            raise ValueError("Resolve the pending approval before switching models.")
 
+        spec = self.registry.get(model)
         bot = Agent(
-            model=self.model,
+            model=spec.model,
+            base_url=spec.base_url,
+            # Ollama models build their own client (tests replace it).
+            client=make_client(spec) if spec.backend != "ollama" else None,
             memory=self.memory,
             extra_tools=self.extra_tools,
             tracer=self.tracer,
@@ -68,9 +83,17 @@ class SessionManager:
         bot.restore_pending(self.memory.load_pending(session_id))
 
         self._agents[session_id] = bot
+        self._agent_models[session_id] = model
         return bot
 
-    def chat(self, session_id: str, message: str) -> dict[str, Any]:
+    def model_of(self, session_id: str) -> str:
+        return self._agent_models.get(session_id, self.model)
+
+    def use_model(self, session_id: str, model: str | None) -> None:
+        """Switch the session's model now. Raises ValueError while an approval is pending."""
+        self._get_or_create_agent(session_id, model)
+
+    def chat(self, session_id: str, message: str, model: str | None = None) -> dict[str, Any]:
         """Process a user message and return the response with metadata.
 
         Returns a dict with:
@@ -78,7 +101,7 @@ class SessionManager:
           - tool_calls: list of tool calls made during this turn
           - pending_approval: the tool call waiting for approval, or None
         """
-        bot = self._get_or_create_agent(session_id)
+        bot = self._get_or_create_agent(session_id, model)
         history_before = len(bot.history.messages)
         try:
             reply = bot.chat(message)
@@ -86,12 +109,12 @@ class SessionManager:
             tool_calls = self._persist(session_id, bot, history_before)
         return {"reply": reply, "tool_calls": tool_calls, "pending_approval": bot.pending}
 
-    def chat_stream(self, session_id: str, message: str):
+    def chat_stream(self, session_id: str, message: str, model: str | None = None):
         """Stream a user turn, yielding agent events, then persist to SQLite.
 
         Yields the same event dicts as Agent.chat_stream.
         """
-        bot = self._get_or_create_agent(session_id)
+        bot = self._get_or_create_agent(session_id, model)
         history_before = len(bot.history.messages)
         try:
             yield from bot.chat_stream(message)
@@ -164,5 +187,6 @@ class SessionManager:
 
     def delete_session(self, session_id: str) -> bool:
         self._agents.pop(session_id, None)
+        self._agent_models.pop(session_id, None)
         deleted = self.memory.delete_session(session_id)
         return deleted > 0

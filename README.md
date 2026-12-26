@@ -47,7 +47,9 @@ graph LR
     UI["Streamlit UI"] --> API["FastAPI server"]
     CLI["CLI"] --> Agent
     API --> Session["SessionManager"] --> Agent
-    Agent["Agent (hand-built or LangGraph)"] --> Ollama["Ollama qwen3:8b"]
+    Agent["Agent (hand-built or LangGraph)"] --> Registry["Model registry (models.json)"]
+    Registry --> Ollama["Ollama qwen3:8b"]
+    Registry --> VLLM["vLLM / OpenAI-compatible servers"]
     Agent --> Tools["Tools"]
     Tools --> RAG["Hybrid RAG over docs/"]
     Tools --> MCP["MCP servers (filesystem, workspace)"]
@@ -84,7 +86,8 @@ python -m streamlit run webui.py
 ```
 
 API docs are at http://localhost:8000/docs. Key endpoints: `POST /chat`, `POST /chat/stream`,
-`GET /sessions/{id}/pending`, `POST /sessions/{id}/approval`, `POST /ingest`, `GET /health`.
+`GET /models`, `GET /sessions/{id}/pending`, `POST /sessions/{id}/approval`, `POST /ingest`,
+`GET /health`.
 
 ### API security
 
@@ -120,6 +123,63 @@ snippets rarely carry a dated, current price, so prices come from a dedicated to
 **Tool guidance**: a tool can carry `guidance`, instructions on when and how to use it, which is
 added to the system prompt of every agent that has the tool. Without it, the model answered
 "what is the stock price of ...?" by saying it can't access real-time data, without searching.
+
+## Models and serving
+
+### Model registry and routing
+
+`models.json` lists the models agents can use and how to reach them: `"backend": "ollama"`, or
+`"openai"` for any OpenAI-compatible server (vLLM, llama.cpp, SGLang, a cloud API, with the key
+read from the environment variable named in `api_key_env`). A name that isn't listed is treated
+as an Ollama model, so `qwen3:8b` works without the file.
+
+- **API**: `GET /models` lists the models with whether their servers answer; `POST /chat` and
+  `/chat/stream` take an optional `"model"`, and responses say which model answered. Only listed
+  models are accepted. Switching a session's model keeps its conversation (not while an approval
+  is pending).
+- **Web UI**: a model picker in the sidebar. **CLI**: `python main.py --model vllm/qwen3-1.7b`.
+- `agent/openai_client.py` translates between the agent's history format and OpenAI's:
+  tool calls get ids and JSON-string arguments, and each tool result is linked to its call.
+
+### Serving with vLLM
+
+[vLLM](https://docs.vllm.ai/) is an inference server: it batches requests from many users into
+each GPU step (continuous batching) and stores the KV cache in fixed-size pages
+(PagedAttention), so requests of any length share GPU memory without waste.
+
+```bash
+# In WSL or Linux with the NVIDIA Container Toolkit; the model in ~/models/Qwen3-1.7B
+docker compose -f serving/docker-compose.vllm.yml up -d
+curl http://localhost:8100/v1/models
+python main.py --model vllm/qwen3-1.7b
+```
+
+On an 8 GB laptop GPU, vLLM takes 75% of the memory: 3.4 GB for the weights (bf16) and, from
+the rest, a KV cache of 12,800 tokens. That is 1.6 requests at the full 8K context, or about
+40 requests of 300 tokens at once. Startup (load, compile, capture CUDA graphs) takes ~80 s.
+
+### Load test: vLLM vs Ollama
+
+`serving/load_test.py` keeps N streaming requests in flight against any OpenAI-compatible
+endpoint and measures time to first token (TTFT), latency, the speed each user sees, and total
+throughput. Same model (Qwen3-1.7B, 16-bit) and GPU, 256-token answers
+(results in `serving/results/`):
+
+| Concurrent requests | vLLM TTFT p95 | vLLM tok/s per user | vLLM total tok/s | Ollama TTFT p95 | Ollama total tok/s |
+|---|---|---|---|---|---|
+| 1 | 0.30 s | 73 | 68 | 0.55 s | 63 |
+| 4 | 0.33 s | 71 | 261 | 10.9 s | 68 |
+| 16 | 0.42 s | 65 | 943 | 54.2 s | 68 |
+| 32 | 0.54 s | 56 | 1,620 | ~2 min | 68 |
+
+- **One user: the same speed.** Both generate ~72 tokens/s for a single request.
+- **Many users: Ollama queues, vLLM batches.** Ollama (default settings) runs one request at a
+  time, so throughput stays at 68 tokens/s and the 16th user waits ~54 s for a first token.
+  vLLM runs them together: 24× the throughput at 32 users, while each user still gets 56
+  tokens/s and a first token within half a second. A decode step costs about the same for 1 or
+  32 sequences (see tiny-gpt's KV-cache benchmark), so batching is nearly free.
+- Ollama is built for one person's machine (simple, quantized models, CPU offload); vLLM for
+  serving many users from a GPU.
 
 ## Testing and evaluation
 
@@ -168,7 +228,8 @@ Settings come from environment variables or a `.env` file (see `.env.example`).
 | `AGENT_LAB_RATE_LIMIT_PER_MINUTE` | Requests per user per minute (default 30, 0 = off) |
 | `AGENT_LAB_MAX_MESSAGE_CHARS` | Longest accepted message (default 8000) |
 | `AGENT_LAB_CORS_ORIGINS` | Browser origins allowed to call the API |
-| `AGENT_LAB_MODEL`, `AGENT_LAB_DB_PATH`, `AGENT_LAB_MCP_CONFIG`, `AGENT_LAB_LOG_LEVEL` | Model, SQLite file, MCP config, log level |
+| `AGENT_LAB_MODEL`, `AGENT_LAB_DB_PATH`, `AGENT_LAB_MCP_CONFIG`, `AGENT_LAB_LOG_LEVEL` | Default model, SQLite file, MCP config, log level |
+| `AGENT_LAB_MODELS_CONFIG` | Model registry file (default `models.json`) |
 | `OLLAMA_HOST` | Where Ollama runs (default `http://127.0.0.1:11434`) |
 | `AGENT_LAB_SEARXNG_URL` | SearXNG address; setting it enables `web_search` and `fetch_page` |
 | `AGENT_LAB_WEB_PROXY` | HTTP proxy for `fetch_page` and stock quotes |
@@ -195,6 +256,8 @@ agent/
   tracing.py        per-turn traces
   safety.py         prompt-injection defense
   web.py            web_search (SearXNG) and fetch_page with SSRF protection
+  models.py         model registry: Ollama or OpenAI-compatible backends
+  openai_client.py  client for OpenAI-compatible servers (vLLM), same interface as Ollama's
   config.py         settings from environment / .env
   security.py       API keys, per-user session scoping, rate limiting
 main.py             CLI
@@ -206,4 +269,6 @@ tests/              unit tests
 docs/               knowledge-base documents (includes MCP Python SDK docs, MIT)
 workspace/          the only folder the agent may write to (with approval)
 searxng/            SearXNG settings for the web_search tool
+serving/            vLLM compose file, load test and its results
+models.json         model registry
 ```

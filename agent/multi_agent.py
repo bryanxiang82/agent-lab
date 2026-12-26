@@ -37,6 +37,7 @@ from .agent import REJECTED_RESULT, build_tool_registry
 from .client import DEFAULT_NUM_CTX
 from .lg_agent import AgentState, LangGraphAgent, _rounds_since_user
 from .memory import MemoryStore
+from .models import ModelSpec, make_chat_model
 from .tools import ToolDef, ToolParam, ToolRegistry
 from .tracing import Tracer
 
@@ -121,8 +122,10 @@ class MultiAgent(LangGraphAgent):
         injection_defense: bool = True,
         specialists: list[Specialist] | None = None,
         specialist_llms: dict[str, Any] | None = None,
+        model_spec: ModelSpec | None = None,
     ):
-        """specialist_llms: optional {name: chat model with tools bound}, for tests."""
+        """specialist_llms: optional {name: chat model with tools bound}, for tests.
+        model_spec: a registered model (agent/models.py) to use instead of Ollama."""
         pool = build_tool_registry(tool_registry, extra_tools, None, session_id)
         self.agents: dict[str, LangGraphAgent] = {}
         handoffs = ToolRegistry()
@@ -133,7 +136,8 @@ class MultiAgent(LangGraphAgent):
         def bound(tools: ToolRegistry) -> Any:
             nonlocal base_llm
             if base_llm is None:
-                base_llm = ChatOllama(model=model, reasoning=think, num_ctx=num_ctx)
+                base_llm = (make_chat_model(model_spec, think) if model_spec
+                            else ChatOllama(model=model, reasoning=think, num_ctx=num_ctx))
             return base_llm.bind_tools(tools.list_schemas())
 
         for spec in specialists or DEFAULT_SPECIALISTS:
@@ -181,6 +185,7 @@ class MultiAgent(LangGraphAgent):
             checkpointer=checkpointer,
             llm=llm,
             injection_defense=injection_defense,
+            model_spec=model_spec,
         )
 
     # ---- graph overrides ----------------------------------------------------

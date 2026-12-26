@@ -16,7 +16,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="AGENT_LAB_", env_file=".env", extra="ignore")
 
+    # Default model name; models.json lists the others and how to reach them.
     model: str = "qwen3:8b"
+    models_config: str = "models.json"
 
     # Named API keys: "alice:key1,bob:key2". Each name gets its own sessions.
     # With no keys, the server only accepts requests from this machine.
