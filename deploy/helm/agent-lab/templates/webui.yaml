@@ -1,0 +1,61 @@
+{{- if .Values.webui.enabled }}
+{{- $name := include "agent-lab.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-webui
+  labels: {{- include "agent-lab.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webui
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "agent-lab.selector" (dict "root" . "component" "webui") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "agent-lab.selector" (dict "root" . "component" "webui") | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: webui
+          image: {{ include "agent-lab.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "streamlit", "run", "webui.py", "--server.address=0.0.0.0",
+                    "--server.port=8501", "--server.headless=true"]
+          ports:
+            - name: http
+              containerPort: 8501
+          env:
+            - name: AGENT_LAB_API_URL
+              value: http://{{ $name }}-api:{{ .Values.api.service.port }}
+            - name: AGENT_LAB_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ $name }}-keys, key: web-key}
+          readinessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            periodSeconds: 20
+          resources: {{- toYaml .Values.webui.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-webui
+  labels: {{- include "agent-lab.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.webui.service.type }}
+  selector: {{- include "agent-lab.selector" (dict "root" . "component" "webui") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.webui.service.port }}
+      targetPort: http
+      {{- if and (eq .Values.webui.service.type "NodePort") .Values.webui.service.nodePort }}
+      nodePort: {{ .Values.webui.service.nodePort }}
+      {{- end }}
+{{- end }}

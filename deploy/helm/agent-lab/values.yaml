@@ -1,0 +1,85 @@
+# Image built from this repository (see deploy/README section in the main README).
+image:
+  repository: agent-lab
+  tag: ""            # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+
+api:
+  # SQLite allows one writer and the data volume is ReadWriteOnce: keep one
+  # replica, and replace it on upgrades (Recreate) instead of rolling.
+  replicas: 1
+  service:
+    type: NodePort
+    port: 8000
+    nodePort: 30800
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  # API keys as "name:key,..." (each name gets its own sessions). A key for the
+  # web UI ("web") is generated and kept across upgrades; add others here.
+  extraApiKeys: ""
+  rateLimitPerMinute: 30
+  corsOrigins: "http://localhost:8851"
+  logLevel: INFO
+  # Extra environment variables, e.g. AGENT_LAB_SEARXNG_URL or AGENT_LAB_WEB_PROXY.
+  extraEnv: []
+
+webui:
+  enabled: true
+  service:
+    type: NodePort
+    port: 8501
+    nodePort: 30851
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  # Conversations, facts, the knowledge-base index and the workspace folder.
+  enabled: true
+  size: 2Gi
+  storageClass: ""   # cluster default
+
+# Model registry (models.json). Chat models are served outside the chart, by vLLM;
+# "vllm" below gives them a stable in-cluster name.
+models:
+  default: vllm/qwen3-1.7b-sft
+  registry:
+    vllm/qwen3-1.7b:
+      backend: openai
+      model: qwen3-1.7b
+      base_url: http://vllm:8000/v1
+      description: Qwen3 1.7B (bf16) on vLLM
+    vllm/qwen3-1.7b-sft:
+      backend: openai
+      model: sft
+      base_url: http://vllm:8000/v1
+      description: Qwen3 1.7B + LoRA fine-tuned for tool calling
+    vllm/qwen3-1.7b-dpo:
+      backend: openai
+      model: dpo
+      base_url: http://vllm:8000/v1
+      description: Qwen3 1.7B + LoRA trained with DPO
+
+vllm:
+  # A Service named "vllm" for the vLLM server running outside the cluster.
+  # externalName: a DNS name the cluster can resolve (e.g. a container name on
+  # kind's Docker network); or set ip to use a fixed address instead.
+  enabled: true
+  externalName: agent-lab-vllm
+  ip: ""
+  port: 8000
+
+ollama:
+  # CPU Ollama inside the cluster, for the knowledge base's embedding model.
+  enabled: true
+  image: ollama/ollama:latest
+  pullPolicy: IfNotPresent
+  pullModels: [nomic-embed-text]
+  persistence:
+    size: 3Gi
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  # e.g. HTTPS_PROXY for downloading models behind a proxy.
+  extraEnv: []

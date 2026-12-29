@@ -1,0 +1,7 @@
+# Settings for the local kind cluster from deploy/kind-config.yaml.
+#
+# Pods can't resolve Docker container names, so vLLM gets a fixed address on
+# kind's Docker network and the "vllm" Service points at it:
+#   docker run --network kind --ip 172.20.0.250 ... vllm/vllm-openai ...
+vllm:
+  ip: 172.20.0.250

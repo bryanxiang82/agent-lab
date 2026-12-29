@@ -181,6 +181,55 @@ throughput. Same model (Qwen3-1.7B, 16-bit) and GPU, 256-token answers
 - Ollama is built for one person's machine (simple, quantized models, CPU offload); vLLM for
   serving many users from a GPU.
 
+## Kubernetes (kind + Helm)
+
+`deploy/` runs agent-lab on a local Kubernetes cluster with a Helm chart
+(`deploy/helm/agent-lab`):
+
+| Resource | Purpose |
+|---|---|
+| API Deployment + NodePort Service | 1 replica, `Recreate` strategy, `/health` startup/readiness/liveness probes, resource requests/limits, non-root, no privilege escalation |
+| Web UI Deployment + NodePort Service | Streamlit, reads the API key from the Secret |
+| Secret | API keys; the web UI's key is generated once and kept across upgrades (`lookup`) |
+| ConfigMap | `models.json`; a checksum annotation restarts the API when the registry changes |
+| PersistentVolumeClaim | conversations, facts, the knowledge-base index and the workspace (kept on uninstall) |
+| Ollama StatefulSet + Service | CPU Ollama for the embedding model, models on their own volume; ready only once downloaded |
+| `vllm` Service + EndpointSlice | a stable in-cluster name for vLLM running beside the cluster |
+
+```bash
+# In WSL: cluster, image (from the last commit only), vLLM next to the cluster, chart
+kind create cluster --config deploy/kind-config.yaml
+git archive HEAD | tar -x -C /tmp/agent-lab-build && docker build -t agent-lab:$(git rev-parse --short HEAD) /tmp/agent-lab-build
+kind load docker-image agent-lab:<sha> --name agent-lab
+docker run -d --name agent-lab-vllm --network kind --ip 172.20.0.250 --gpus all ... vllm/vllm-openai ...
+helm install agent-lab deploy/helm/agent-lab -f deploy/helm/values-kind.yaml \
+  --kube-context kind-agent-lab -n agent-lab --create-namespace
+# API: http://localhost:8800/docs, web UI: http://localhost:8851
+kubectl -n agent-lab get secret agent-lab-keys -o jsonpath='{.data.web-key}' | base64 -d
+```
+
+Machine-specific values (a proxy for Ollama's model download) go in `deploy/helm/values-local.yaml`,
+which is not committed. Verified: chat through vLLM (fine-tuned adapter as the default model),
+knowledge-base search with in-cluster embeddings, conversations surviving a deleted API pod,
+`helm upgrade` and `helm rollback`.
+
+What came up, and why the chart looks the way it does:
+
+- **One API replica.** SQLite has one writer and the volume is ReadWriteOnce, so the API is replaced
+  on upgrades (`Recreate`) rather than rolled. Scaling out needs a shared database (Postgres) first.
+- **Pods can't resolve Docker container names**, so an `ExternalName` Service for the vLLM container
+  doesn't work on kind. vLLM gets a fixed IP on kind's Docker network and a selector-less Service
+  with an EndpointSlice points at it.
+- **`:latest` means `imagePullPolicy: Always`** unless set: the node re-downloaded an 8 GB image it
+  already had. The kubelet also pulls images one at a time, so a stuck pull blocks later pods.
+- **`kind load` and Docker's multi-platform image store**: loading a pulled image failed with
+  "content digest not found"; `docker save --platform linux/amd64` + `kind load image-archive` works.
+- **Config checksums**: hashing the rendered Secret changed on every first render (a new random key),
+  so the checksum covers only the values that should restart the API.
+- **WSL shuts its VM down when idle** (or when the PC sleeps), stopping every container including
+  kind nodes; kind nodes restart with Docker (`restart: on-failure`), anything started with
+  `--rm` doesn't.
+
 ## Fine-tuning for tool calling (SFT and DPO)
 
 `finetune/` fine-tunes Qwen3-1.7B with LoRA to follow agent-lab's tool-use rules, and serves the
@@ -323,5 +372,6 @@ workspace/          the only folder the agent may write to (with approval)
 searxng/            SearXNG settings for the web_search tool
 serving/            vLLM compose file, load test and its results
 finetune/           tool-calling tasks, teacher data, LoRA SFT and DPO training, results
+deploy/             kind cluster config and the Helm chart
 models.json         model registry
 ```

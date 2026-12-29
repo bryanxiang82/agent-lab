@@ -1,0 +1,99 @@
+{{- $name := include "agent-lab.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-api
+  labels: {{- include "agent-lab.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  strategy:
+    # The data volume can only be mounted by one pod at a time.
+    type: Recreate
+  selector:
+    matchLabels: {{- include "agent-lab.selector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "agent-lab.selector" (dict "root" . "component" "api") | nindent 8 }}
+      annotations:
+        # New pods when the model registry or the extra keys change. (Not a hash of
+        # the rendered Secret: on first install its generated key differs per render.)
+        checksum/config: {{ list .Values.models .Values.api.extraApiKeys | toJson | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api
+          image: {{ include "agent-lab.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: AGENT_LAB_MODEL
+              value: {{ .Values.models.default | quote }}
+            - name: AGENT_LAB_MODELS_CONFIG
+              value: /config/models.json
+            - name: AGENT_LAB_API_KEYS
+              valueFrom:
+                secretKeyRef: {name: {{ $name }}-keys, key: api-keys}
+            - name: AGENT_LAB_RATE_LIMIT_PER_MINUTE
+              value: {{ .Values.api.rateLimitPerMinute | quote }}
+            - name: AGENT_LAB_CORS_ORIGINS
+              value: {{ .Values.api.corsOrigins | quote }}
+            - name: AGENT_LAB_LOG_LEVEL
+              value: {{ .Values.api.logLevel | quote }}
+            {{- if .Values.ollama.enabled }}
+            - name: OLLAMA_HOST
+              value: http://{{ $name }}-ollama:11434
+            {{- end }}
+            {{- with .Values.api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            {{- if .Values.persistence.enabled }}
+            - {name: data, mountPath: /app/data, subPath: data}
+            - {name: data, mountPath: /app/workspace, subPath: workspace}
+            {{- end }}
+          # Starting loads the MCP servers; give it time before liveness checks begin.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: {{ $name }}-config}
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim: {claimName: {{ $name }}-data}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-api
+  labels: {{- include "agent-lab.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.api.service.type }}
+  selector: {{- include "agent-lab.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.api.service.port }}
+      targetPort: http
+      {{- if and (eq .Values.api.service.type "NodePort") .Values.api.service.nodePort }}
+      nodePort: {{ .Values.api.service.nodePort }}
+      {{- end }}

@@ -31,6 +31,8 @@ Thumbs.db
 data/
 # Trained LoRA adapters
 finetune/out/
+# Machine-specific Helm values (proxies, keys)
+deploy/helm/values-local.yaml
 
 # Scratch output unrelated to the agent
 _template_extract/

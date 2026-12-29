@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agent-lab
+description: Agent Lab API and web UI, with an in-cluster Ollama for embeddings and a model registry for vLLM
+type: application
+version: 0.1.0
+appVersion: "1e10af1"

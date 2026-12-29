@@ -1,0 +1,16 @@
+Agent Lab is deployed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+{{- if eq .Values.api.service.type "NodePort" }}
+API:    NodePort {{ .Values.api.service.nodePort }} (with deploy/kind-config.yaml: http://localhost:8800/docs)
+{{- end }}
+{{- if and .Values.webui.enabled (eq .Values.webui.service.type "NodePort") }}
+Web UI: NodePort {{ .Values.webui.service.nodePort }} (with deploy/kind-config.yaml: http://localhost:8851)
+{{- end }}
+
+The web UI's API key, for calling the API yourself:
+  kubectl get secret {{ include "agent-lab.fullname" . }}-keys -n {{ .Release.Namespace }} -o jsonpath='{.data.web-key}' | base64 -d
+
+Default model: {{ .Values.models.default }}
+{{- if .Values.vllm.enabled }}
+Chat models are served by vLLM outside the cluster, reached as http://vllm:{{ .Values.vllm.port }}.
+{{- end }}

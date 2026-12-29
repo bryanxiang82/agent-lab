@@ -1,0 +1,107 @@
+{{- $name := include "agent-lab.fullname" . }}
+{{- if .Values.ollama.enabled }}
+# Ollama on CPU for the embedding model. A StatefulSet, so its downloaded models
+# live on a volume that survives restarts.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}-ollama
+  labels: {{- include "agent-lab.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+spec:
+  serviceName: {{ $name }}-ollama
+  replicas: 1
+  selector:
+    matchLabels: {{- include "agent-lab.selector" (dict "root" . "component" "ollama") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "agent-lab.selector" (dict "root" . "component" "ollama") | nindent 8 }}
+    spec:
+      containers:
+        - name: ollama
+          image: {{ .Values.ollama.image }}
+          # Without this, an image tagged :latest defaults to "Always" and is
+          # downloaded again even when the node already has it.
+          imagePullPolicy: {{ .Values.ollama.pullPolicy }}
+          # Start the server, download the models, keep serving.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              ollama serve & server=$!
+              until ollama list >/dev/null 2>&1; do sleep 1; done
+              {{- range .Values.ollama.pullModels }}
+              ollama pull {{ . }}
+              {{- end }}
+              wait $server
+          ports:
+            - name: http
+              containerPort: 11434
+          {{- with .Values.ollama.extraEnv }}
+          env: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # Ready only once the models are downloaded.
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "ollama list | grep -q {{ first .Values.ollama.pullModels }}"]
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/version, port: http}
+            periodSeconds: 30
+          resources: {{- toYaml .Values.ollama.resources | nindent 12 }}
+          volumeMounts:
+            - {name: models, mountPath: /root/.ollama}
+  volumeClaimTemplates:
+    - metadata:
+        name: models
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.ollama.persistence.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-ollama
+  labels: {{- include "agent-lab.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "agent-lab.selector" (dict "root" . "component" "ollama") | nindent 4 }}
+  ports:
+    - name: http
+      port: 11434
+      targetPort: http
+{{- end }}
+{{- if .Values.vllm.enabled }}
+---
+# A stable name for the vLLM server outside the cluster; models.json points at it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm
+  labels: {{- include "agent-lab.labels" . | nindent 4 }}
+spec:
+  {{- if .Values.vllm.ip }}
+  ports:
+    - name: http
+      port: {{ .Values.vllm.port }}
+  {{- else }}
+  type: ExternalName
+  externalName: {{ .Values.vllm.externalName }}
+  {{- end }}
+{{- if .Values.vllm.ip }}
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: vllm-1
+  labels:
+    kubernetes.io/service-name: vllm
+    {{- include "agent-lab.labels" . | nindent 4 }}
+addressType: IPv4
+ports:
+  - name: http
+    port: {{ .Values.vllm.port }}
+endpoints:
+  - addresses: [{{ .Values.vllm.ip | quote }}]
+{{- end }}
+{{- end }}
