@@ -70,13 +70,18 @@ def _tool_call_name(tc: Any) -> str:
 
 
 def untrusted_sources(history: Iterable[dict], tools: Any) -> list[str]:
-    """Names of untrusted-output tools the assistant has called in this conversation."""
+    """Names of untrusted-output tools whose results the model has read.
+
+    Only calls with a result count: the call waiting for approval right now
+    hasn't returned anything yet (tool results follow their calls in order).
+    """
     names: list[str] = []
+    waiting: list[str] = []
     for message in history:
-        if message.get("role") != "assistant":
-            continue
-        for tc in message.get("tool_calls") or []:
-            name = _tool_call_name(tc)
+        if message.get("role") == "assistant":
+            waiting = [_tool_call_name(tc) for tc in message.get("tool_calls") or []]
+        elif message.get("role") == "tool" and waiting:
+            name = waiting.pop(0)
             tool_def = tools.get(name)
             if tool_def and tool_def.untrusted_output and name not in names:
                 names.append(name)

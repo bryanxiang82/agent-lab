@@ -21,6 +21,8 @@ DEFAULT_SYSTEM_PROMPT = (
     "use the appropriate tool. Otherwise answer directly."
 )
 
+EMPTY_REPLY = "(The model returned an empty response twice; please rephrase or try again.)"
+
 MEMORY_PROMPT = (
     "When the user tells you something lasting about themselves, such as their "
     "name, role, or preferences, call remember_fact to save it."
@@ -277,6 +279,14 @@ class Agent:
 
             messages = self._build_context(trace)
             content, tool_calls = yield from self._generate(trace, messages, tool_schemas, stream)
+            if not content.strip() and not tool_calls:
+                # Nothing at all, typically a malformed tool call the server's parser
+                # dropped. Ask once more; then say so rather than return silence.
+                content, tool_calls = yield from self._generate(trace, messages, tool_schemas, stream)
+                if not content.strip() and not tool_calls:
+                    content = EMPTY_REPLY
+                    if stream:
+                        yield {"type": "token", "text": content}
             self.history.add_assistant(content, tool_calls)
             if verbose and content:
                 print(f"  [assistant] {content}")

@@ -112,3 +112,13 @@ def search_knowledge_base(query: str) -> str:
 # Alpha Vantage key; run_python with AGENT_LAB_SANDBOX=docker.
 for _optional_tool in web_tools() + finance_tools() + sandbox_tools():
     get_default_registry().register(_optional_tool)
+
+# list_agents / ask_agent for A2A agents: AGENT_LAB_A2A_AGENTS="name=url,name=url".
+_a2a_directory = dict(
+    entry.split("=", 1) for entry in os.environ.get("AGENT_LAB_A2A_AGENTS", "").split(",") if "=" in entry
+)
+if _a2a_directory:
+    from .a2a import peer_tools
+
+    for _peer_tool in peer_tools(None, {k.strip(): v.strip() for k, v in _a2a_directory.items()}):
+        get_default_registry().register(_peer_tool)

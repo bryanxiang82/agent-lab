@@ -44,12 +44,21 @@ def test_wrapper_marks_source_and_warns():
 # ---- taint rule ----------------------------------------------------------------
 
 def history_with(*tool_names: str) -> list[dict]:
+    """The assistant called these tools and their results came back."""
     return [
         {"role": "user", "content": "hi"},
         {"role": "assistant", "content": "", "tool_calls": [
             {"function": {"name": n, "arguments": {}}} for n in tool_names
         ]},
+        *({"role": "tool", "content": f"result of {n}"} for n in tool_names),
     ]
+
+
+def test_a_call_without_a_result_is_not_a_source(registry):
+    """The call waiting for approval hasn't returned anything yet."""
+    pending = [{"role": "user", "content": "hi"},
+               {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "fetch_page", "arguments": {}}}]}]
+    assert untrusted_sources(pending, registry) == []
 
 
 def test_untrusted_sources_and_reasons(registry):

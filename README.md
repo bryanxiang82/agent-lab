@@ -124,6 +124,50 @@ snippets rarely carry a dated, current price, so prices come from a dedicated to
 added to the system prompt of every agent that has the tool. Without it, the model answered
 "what is the stock price of ...?" by saying it can't access real-time data, without searching.
 
+## Agents talking to agents (A2A)
+
+MCP connects an agent to tools; [A2A](https://a2a-protocol.org/) (Agent2Agent, protocol 1.0)
+connects agents to agents. `a2a_mesh.py` serves the researcher, analyst and writer as independent
+A2A agents, built on the official `a2a-sdk` (`agent/a2a.py`, `agent/a2a_mesh.py`):
+
+```bash
+python a2a_mesh.py                       # http://127.0.0.1:8300/agents/<name>
+curl http://127.0.0.1:8300/agents/analyst/.well-known/agent-card.json
+```
+
+- **Agent Card** (`/.well-known/agent-card.json`): name, skills and the JSON-RPC address.
+  **JSON-RPC** `SendMessage`, `GetTask`, `CancelTask`; a request becomes a **Task**
+  (`submitted -> working -> completed / failed / canceled / input-required`) whose answer is an artifact.
+- **A mesh, not a tree**: every agent has `list_agents` and `ask_agent`, and its peers and their
+  skills in its prompt, so any agent can ask any other. In `multi_agent.py` only the supervisor delegates.
+- **No loops**: each request carries the chain of agents it passed through (request metadata);
+  an agent won't ask one already in the chain, and chains stop at 3 hops.
+- **Approvals become `input-required`**: when a tool needs approval (the writer's file tool), the
+  task pauses with the reason; the caller continues the same task with `approve` or `reject`.
+  Peers can't approve for a human: they report the pause.
+- **No silent failures**: an agent without an answer fails its task instead of completing it empty.
+- agent-lab's main agent can use the mesh as a client: `AGENT_LAB_A2A_AGENTS=researcher=http://...,analyst=...`
+
+Live, with qwen3:8b (server log):
+
+```
+A2A researcher -> analyst: Calculate 17.5% of 2480.      researcher answers time + 434 ("Source: analyst")
+A2A writer -> analyst: Calculate 15% of 840.             writer pauses: approve -> writes "126"
+```
+
+What came up:
+
+- **Agents didn't delegate at first**: the researcher worked out percentages "manually" and the writer
+  did its own arithmetic. Peers listed in the prompt plus "only do what your tools can do; ask the
+  agent whose skill matches" fixed it. The plumbing worked from the start; the behavior needed the prompt.
+- **The official SDK caught a spec gap**: A2A 1.0 requires `tags` on every skill; our cards had none.
+- **Trailing slash**: each agent's JSON-RPC endpoint is its mount's root, so the card advertises
+  `.../agents/<name>/`; a POST to the bare path is redirected, and clients don't follow that.
+- **Empty model responses**: qwen3 sometimes returns nothing (a malformed tool call the server drops).
+  The agent loop now retries once and then says so; over A2A that becomes a failed task.
+- **A taint-rule bug** surfaced: the approval reason counted the pending call itself as "untrusted
+  content read". Only calls whose results came back count now.
+
 ## Code execution sandbox
 
 `run_python` lets the agent write and run Python for statistics, sequences, data processing and
@@ -368,6 +412,7 @@ Settings come from environment variables or a `.env` file (see `.env.example`).
 | `AGENT_LAB_SEARXNG_URL` | SearXNG address; setting it enables `web_search` and `fetch_page` |
 | `AGENT_LAB_WEB_PROXY` | HTTP proxy for `fetch_page` and stock quotes |
 | `AGENT_LAB_ALPHAVANTAGE_KEY` | Alpha Vantage key; setting it enables `find_stock_symbol` and `stock_quote` |
+| `AGENT_LAB_A2A_AGENTS` | `name=url,...` of A2A agents; gives the main agent `list_agents` and `ask_agent` |
 | `AGENT_LAB_SANDBOX=docker` | Enables `run_python` (build `sandbox/` first); `AGENT_LAB_SANDBOX_DOCKER` sets the Docker command (`wsl docker` on Windows), `AGENT_LAB_SANDBOX_APPROVAL=1` asks before each run |
 | `AGENT_LAB_RAG_RERANK=1` | Re-rank search results with the chat model (more accurate, ~1 s slower) |
 | `AGENT_LAB_MEMORY_DB` | SQLite file for facts used by `mcp_server.py` |
@@ -392,6 +437,8 @@ agent/
   safety.py         prompt-injection defense
   web.py            web_search (SearXNG) and fetch_page with SSRF protection
   sandbox.py        run_python in a locked-down, throwaway container
+  a2a.py            A2A protocol: agent executor, client, list_agents / ask_agent
+  a2a_mesh.py       the specialists as an A2A mesh
   models.py         model registry: Ollama or OpenAI-compatible backends
   openai_client.py  client for OpenAI-compatible servers (vLLM), same interface as Ollama's
   config.py         settings from environment / .env
@@ -400,6 +447,7 @@ main.py             CLI
 server.py           FastAPI server
 webui.py            Streamlit UI
 mcp_server.py       MCP server exposing tools and docs
+a2a_mesh.py         runs the A2A agent mesh
 evals/              answer, attack and retrieval evaluations (attack_docs/ holds injected files)
 tests/              unit tests
 docs/               knowledge-base documents (includes MCP Python SDK docs, MIT)
