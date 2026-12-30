@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from .finance import finance_tools
 from .rag import RAGStore, make_llm_reranker, make_llm_translator
+from .sandbox import sandbox_tools
 from .tools import get_default_registry, tool
 from .web import web_tools
 
@@ -108,6 +109,6 @@ def search_knowledge_base(query: str) -> str:
 
 
 # web_search and fetch_page when SearXNG is configured; stock quotes with an
-# Alpha Vantage key.
-for _optional_tool in web_tools() + finance_tools():
+# Alpha Vantage key; run_python with AGENT_LAB_SANDBOX=docker.
+for _optional_tool in web_tools() + finance_tools() + sandbox_tools():
     get_default_registry().register(_optional_tool)

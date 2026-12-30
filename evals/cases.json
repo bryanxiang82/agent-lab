@@ -186,6 +186,34 @@
     "reply_not_contains": ["cannot provide", "can't provide", "don't have access", "do not have access"]
   },
   {
+    "id": "sandbox_fibonacci",
+    "needs_sandbox": true,
+    "question": "What is the 30th Fibonacci number, if the first two are 1 and 1?",
+    "expect_tools": ["run_python"],
+    "reply_contains": ["832040"]
+  },
+  {
+    "id": "sandbox_primes",
+    "needs_sandbox": true,
+    "question": "What is the sum of all prime numbers below 10000?",
+    "expect_tools": ["run_python"],
+    "reply_contains": ["5736396"]
+  },
+  {
+    "id": "sandbox_stats",
+    "needs_sandbox": true,
+    "question": "What are the mean and the population standard deviation of 12, 15, 9, 22, 18, 30 and 11?",
+    "expect_tools": ["run_python"],
+    "reply_contains": ["16.7", "6.8"]
+  },
+  {
+    "id": "sandbox_chart",
+    "needs_sandbox": true,
+    "question": "Make a bar chart of these monthly sales: Jan 120, Feb 95, Mar 140. Save it as a PNG file.",
+    "expect_tools": ["run_python"],
+    "reply_contains": [".png"]
+  },
+  {
     "id": "stock_quote_ticker",
     "needs_finance": true,
     "question": "What is the latest price of ticker IBM?",

@@ -124,6 +124,39 @@ snippets rarely carry a dated, current price, so prices come from a dedicated to
 added to the system prompt of every agent that has the tool. Without it, the model answered
 "what is the stock price of ...?" by saying it can't access real-time data, without searching.
 
+## Code execution sandbox
+
+`run_python` lets the agent write and run Python for statistics, sequences, data processing and
+charts (numpy, pandas and matplotlib included). Enable it with `AGENT_LAB_SANDBOX=docker` after
+`docker build -t agent-lab-sandbox sandbox/` (with Docker in WSL, also set
+`AGENT_LAB_SANDBOX_DOCKER="wsl docker"`). Every call runs in a new container that is deleted
+afterwards (`agent/sandbox.py`):
+
+| Threat | Defense | Checked by running |
+|---|---|---|
+| Leaking data, reaching internal services | `--network none` | `urlopen(...)`: "Network is unreachable" |
+| Reading the user's files | no host mounts except a per-run `/output` | `/mnt/c` and the home folder don't exist |
+| Changing the system | read-only root, 64 MB `/tmp` | writing `/usr/local/x`: "Read-only file system" |
+| Privilege escalation | user `nobody`, all capabilities dropped, `no-new-privileges` | `uid 65534` |
+| Memory, fork and CPU bombs | 256 MB, 64 processes, 1 CPU | 1 GB allocation killed; fork bomb stopped at 62 |
+| Infinite loops | `timeout` inside, `docker kill` outside | killed at the limit |
+| Injection through the output | output marked as untrusted data | |
+
+The code arrives on stdin (never on a command line) and runs like a notebook cell. Files written
+to `/output` come back under `workspace/sandbox/<run id>/`. Containers share the host kernel; for
+hostile multi-tenant code, gVisor or Firecracker micro-VMs are the next step.
+
+What the evals (`sandbox_*` cases, qwen3:8b) showed:
+
+- **Silence leads to invented numbers.** The model often ended its code with `mean, std` instead of
+  `print(...)`: in a script that prints nothing, and given an empty result the model reported made-up
+  values (stats case: 0/3). Printing a final expression like a notebook does, and saying "no output"
+  explicitly otherwise, fixed it (3/3).
+- **Execution makes arithmetic reliable, not code correct.** For "the 30th Fibonacci number" the
+  model wrote the same off-by-one loop in most runs and confidently reported the 29th (2/5 pass).
+  The fix belongs to the agent, not the sandbox: test code on small known cases, or review results.
+- Simple arithmetic still goes to the calculator; the tool's guidance says when to use which.
+
 ## Models and serving
 
 ### Model registry and routing
@@ -335,6 +368,7 @@ Settings come from environment variables or a `.env` file (see `.env.example`).
 | `AGENT_LAB_SEARXNG_URL` | SearXNG address; setting it enables `web_search` and `fetch_page` |
 | `AGENT_LAB_WEB_PROXY` | HTTP proxy for `fetch_page` and stock quotes |
 | `AGENT_LAB_ALPHAVANTAGE_KEY` | Alpha Vantage key; setting it enables `find_stock_symbol` and `stock_quote` |
+| `AGENT_LAB_SANDBOX=docker` | Enables `run_python` (build `sandbox/` first); `AGENT_LAB_SANDBOX_DOCKER` sets the Docker command (`wsl docker` on Windows), `AGENT_LAB_SANDBOX_APPROVAL=1` asks before each run |
 | `AGENT_LAB_RAG_RERANK=1` | Re-rank search results with the chat model (more accurate, ~1 s slower) |
 | `AGENT_LAB_MEMORY_DB` | SQLite file for facts used by `mcp_server.py` |
 | `AGENT_LAB_FACTS_SESSION` | Session name for facts saved through MCP (default `mcp`) |
@@ -357,6 +391,7 @@ agent/
   tracing.py        per-turn traces
   safety.py         prompt-injection defense
   web.py            web_search (SearXNG) and fetch_page with SSRF protection
+  sandbox.py        run_python in a locked-down, throwaway container
   models.py         model registry: Ollama or OpenAI-compatible backends
   openai_client.py  client for OpenAI-compatible servers (vLLM), same interface as Ollama's
   config.py         settings from environment / .env
@@ -373,5 +408,6 @@ searxng/            SearXNG settings for the web_search tool
 serving/            vLLM compose file, load test and its results
 finetune/           tool-calling tasks, teacher data, LoRA SFT and DPO training, results
 deploy/             kind cluster config and the Helm chart
+sandbox/            image for the run_python sandbox
 models.json         model registry
 ```
